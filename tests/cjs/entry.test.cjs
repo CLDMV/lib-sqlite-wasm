@@ -18,6 +18,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 const dist = path.resolve(__dirname, "..", "..", "dist");
@@ -54,4 +56,33 @@ test("dist/index.cjs opens a memory database", async () => {
 		v: require("../../sqlite.version.json").sqlite.version
 	});
 	db.close();
+});
+
+// The shim is generic, so exercise its single-value branch against a stub entry: copy src/index.cjs next to a stub index.mjs
+// that exports one function under a default and a named alias. The result is that function with .default and every name attached.
+test("the shim returns a single exported value with .default and every ESM name attached", () => {
+	const root = path.resolve(__dirname, "..", "..");
+	fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
+	const dir = fs.mkdtempSync(path.join(root, "tmp", "shim-single-"));
+	try {
+		fs.copyFileSync(path.join(root, "src", "index.cjs"), path.join(dir, "index.cjs"));
+		fs.writeFileSync(path.join(dir, "index.mjs"), "export function fn(x) { return x + 1; }\nexport { fn as default, fn as alias };\n");
+		const script = `
+			const cjs = require("./index.cjs");
+			import("./index.mjs").then((esm) => {
+				console.log(JSON.stringify({
+					isFn: typeof cjs === "function",
+					isDefault: cjs === esm.default,
+					defaultSelf: cjs.default === cjs,
+					names: ["fn", "alias"].every((k) => cjs[k] === cjs),
+					call: cjs(1)
+				}));
+			});
+		`;
+		const res = spawnSync(process.execPath, ["-e", script], { cwd: dir, encoding: "utf8" });
+		assert.equal(res.status, 0, res.stderr);
+		assert.deepEqual(JSON.parse(res.stdout), { isFn: true, isDefault: true, defaultSelf: true, names: true, call: 2 });
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
 });
