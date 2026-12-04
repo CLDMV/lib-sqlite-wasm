@@ -61,7 +61,8 @@ try {
 
 const CLDMV = "cldmv";
 const NS3 = "ns3";
-const ENGINES = [CLDMV, NS3];
+const NATIVE = "native";
+const ENGINES = [CLDMV, NS3, NATIVE];
 const COMPARISON = { journal: "delete", sync: "full" };
 const SYNC_NAME = { 0: "off", 1: "normal", 2: "full", 3: "extra" };
 
@@ -86,6 +87,25 @@ async function openEngine(engine, path, config) {
 			all: (stmt, params) => stmt.all(params),
 			prepare: (sql) => db.prepare(sql),
 			inTx: () => db.inTransaction === true
+		};
+	}
+	if (engine === NATIVE) {
+		const { DatabaseSync } = require("node:sqlite");
+		const db = new DatabaseSync(path);
+		db.exec(`PRAGMA journal_mode = ${config.journal.toUpperCase()};`);
+		db.exec(`PRAGMA synchronous = ${config.sync.toUpperCase()};`);
+		const mode = db.prepare("PRAGMA journal_mode").get();
+		const sync = db.prepare("PRAGMA synchronous").get();
+		return {
+			db,
+			effective: { journal_mode: mode?.journal_mode, synchronous: sync?.synchronous },
+			exec: (sql) => db.exec(sql),
+			close: () => db.close(),
+			run: (stmt, params) => stmt.run(...params),
+			get: (stmt, params) => stmt.get(...params),
+			all: (stmt, params) => stmt.all(...params),
+			prepare: (sql) => db.prepare(sql),
+			inTx: () => db.isTransaction === true
 		};
 	}
 	const db = await sqlite.open(path, {
@@ -202,15 +222,16 @@ async function interleave(sample, scales) {
 	const out = {};
 	for (const scale of scales) {
 		const key = typeof scale === "object" ? JSON.stringify(scale) : String(scale);
-		out[key] = { order: [], samples: { [CLDMV]: [], [NS3]: [] } };
+		out[key] = { order: [], samples: { [CLDMV]: [], [NS3]: [], [NATIVE]: [] } };
 		for (let r = 0; r < scale.samples; r++) {
-			const order = r % 2 === 0 ? ENGINES : [...ENGINES].reverse();
+			// rotate the engine order every round, so no engine is systematically first
+			const order = ENGINES.map((_, k) => ENGINES[(k + r) % ENGINES.length]);
 			for (const engine of order) {
 				const t0 = hr();
 				const res = await sample(engine, scale);
 				const t1 = hr();
 				res.round = r;
-				res.position = order[0] === engine ? 1 : 2;
+				res.position = order.indexOf(engine) + 1;
 				res.wallMs = round(msOf(t0, t1), 3);
 				out[key].order.push(engine);
 				out[key].samples[engine].push(res);
@@ -228,7 +249,7 @@ function summarize(perEngineSamples) {
 		const total = samples.map((s) => s.ms).sort((a, b) => a - b);
 		summary[engine] = {
 			samples: samples.length,
-			runOrder: samples.map((s) => `${s.round}${s.position === 1 ? "a" : "b"}`).join(","),
+			runOrder: samples.map((s) => `${s.round}${"abc"[(s.position ?? 1) - 1]}`).join(","),
 			medianMsPerOp: round(percentile(perOp, 50), 5),
 			p95MsPerOp: round(percentile(perOp, 95), 5),
 			minMsPerOp: round(perOp[0], 5),
@@ -686,7 +707,7 @@ async function phasePilot() {
 		rmSync(dir, { recursive: true, force: true });
 	}
 
-	// calibration: autocommit FULL insert, keyed read, open+close — both engines.
+	// calibration: autocommit FULL insert, keyed read, open+close — all engines.
 	out.calibration = {};
 	for (const engine of ENGINES) {
 		const ins = await sampleInsertSingle(engine, { ops: 50 });
@@ -698,6 +719,30 @@ async function phasePilot() {
 			openCloseMsPerCycle: round(oc.ms / oc.ops, 4)
 		};
 	}
+
+	// OFF-commit floor probe: 300 prepared autocommit inserts at synchronous=OFF, per-op median and
+	// p95 per engine. The perf fixes changed this path, so the doc's floor story is re-recorded here
+	// every run alongside the durability probe's band.
+	out.offFloor = {};
+	for (const engine of ENGINES) {
+		const handle = await freshSampleDb(engine, { journal: "delete", sync: "off" }, "offfloor");
+		const stmt = handle.prepare(INSERT_SQL);
+		for (let i = 0; i < 10; i++) handleRun(handle, stmt, row(100000 + i));
+		const perOp = [];
+		for (let i = 0; i < 300; i++) {
+			const t0 = hr();
+			handleRun(handle, stmt, row(i));
+			perOp.push(msOf(t0, hr()));
+		}
+		handle.close();
+		rmSync(handle.dir, { recursive: true, force: true });
+		const sorted = [...perOp].sort((a, b) => a - b);
+		out.offFloor[engine] = {
+			medianMsPerOp: round(percentile(sorted, 50), 5),
+			p95MsPerOp: round(percentile(sorted, 95), 5),
+			meanMsPerOp: round(perOp.reduce((a, b) => a + b, 0) / perOp.length, 5)
+		};
+	}
 	return out;
 }
 
@@ -705,9 +750,10 @@ const COMPARE_WORKLOADS = [
 	{
 		name: "insert-single-autocommit",
 		// 100 and 1000 ops: the autocommit path commits per op, so at DELETE+FULL it is fsync-bound.
+		// The 1000-op cells carry 11 samples: they are the cells the run-to-run band must resolve.
 		scales: [
 			{ ops: 100, samples: 9 },
-			{ ops: 1000, samples: 5 }
+			{ ops: 1000, samples: 11 }
 		],
 		sample: sampleInsertSingle
 	},
@@ -716,16 +762,16 @@ const COMPARE_WORKLOADS = [
 		// 100 and 1000 ops, autocommit per op (the driver's put/update shape), fsync-bound like insert.
 		scales: [
 			{ ops: 100, samples: 9 },
-			{ ops: 1000, samples: 5 }
+			{ ops: 1000, samples: 11 }
 		],
 		sample: sampleUpdatePk
 	},
 	{
 		name: "delete-pk-autocommit",
-		// 100 and 1000 deletes by pk, autocommit per op.
+		// 100 and 1000 deletes by pk, autocommit per op. 11 samples at 1000 ops (band resolution).
 		scales: [
 			{ ops: 100, samples: 9 },
-			{ ops: 1000, samples: 5 }
+			{ ops: 1000, samples: 11 }
 		],
 		sample: sampleDeletePk
 	},
@@ -819,7 +865,8 @@ async function phaseCompare() {
 							ms: round(s.ms, 3),
 							msPerOp: round(s.ms / s.ops, 5)
 						})),
-						[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
+						[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) })),
+						[NATIVE]: data_.samples[NATIVE].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
 					}
 				};
 			}
@@ -1116,11 +1163,11 @@ async function phaseExtras() {
 		errors: {}
 	};
 
-	// --- attach: attach/detach cycles and a cross-db copy, both engines, interleaved.
+	// --- attach: attach/detach cycles and a cross-db copy, all engines, interleaved.
 	try {
-		const cells = { [CLDMV]: [], [NS3]: [] };
+		const cells = { [CLDMV]: [], [NS3]: [], [NATIVE]: [] };
 		for (let r = 0; r < 5; r++) {
-			for (const engine of r % 2 === 0 ? ENGINES : [...ENGINES].reverse()) {
+			for (const engine of ENGINES.map((_, k) => ENGINES[(k + r) % ENGINES.length])) {
 				const dir = freshDir("attach");
 				const main = await freshSampleDb(engine, COMPARISON, "attach-main");
 				const other = join(dir, "other.db");
@@ -1161,37 +1208,48 @@ async function phaseExtras() {
 			}
 		}
 		out.attach = {
-			note: "the attach call itself uses each engine's own API (the lib's db.attach, the shipped engine's ATTACH SQL); the cross-db copy is the same SQL through both engines",
+			note: "the attach call itself uses each engine's own API (the lib's db.attach, the shipped engine's and native's ATTACH SQL); the cross-db copy is the same SQL through all engines",
 			[CLDMV]: attachSummary(cells[CLDMV]),
-			[NS3]: attachSummary(cells[NS3])
+			[NS3]: attachSummary(cells[NS3]),
+			[NATIVE]: attachSummary(cells[NATIVE])
 		};
 	} catch (err) {
 		out.errors.attach = String(err?.stack ?? err).slice(0, 600);
 	}
 
-	// --- backup (lib-only; the shipped engine has no backup API): copies a 20k-row database.
+	// --- backup: each engine that has a backup API copies a 20k-row database; engines without one
+	// are recorded as absent, not blanked.
 	try {
-		const results = [];
+		const results = { [CLDMV]: [], [NS3]: [], [NATIVE]: [] };
 		for (let r = 0; r < 5; r++) {
-			const dir = freshDir("backup");
-			const source = await freshSampleDb(CLDMV, COMPARISON, "backup-src");
-			const insert = source.prepare(INSERT_SQL);
-			await populate(source, insert, 20000);
-			const target = join(dir, "backup-target.db");
-			const t0 = hr();
-			await source.db.backup(target);
-			const ms = msOf(t0, hr());
-			const bytes = statSync(target).size;
-			source.close();
-			rmSync(dir, { recursive: true, force: true });
-			results.push({ round: r, ms: round(ms, 3), targetBytes: bytes });
+			for (const engine of ENGINES.map((_, k) => ENGINES[(k + r) % ENGINES.length])) {
+				const dir = freshDir("backup");
+				const source = await freshSampleDb(engine, COMPARISON, "backup-src");
+				const insert = source.prepare(INSERT_SQL);
+				await populate(source, insert, 20000);
+				const target = join(dir, "backup-target.db");
+				if (typeof source.db.backup !== "function") {
+					results[engine].push({ round: r, available: false });
+					source.close();
+					rmSync(dir, { recursive: true, force: true });
+					continue;
+				}
+				const t0 = hr();
+				await source.db.backup(target);
+				const ms = msOf(t0, hr());
+				const bytes = statSync(target).size;
+				source.close();
+				rmSync(dir, { recursive: true, force: true });
+				results[engine].push({ round: r, available: true, ms: round(ms, 3), targetBytes: bytes });
+			}
 		}
-		out.backup = { note: "lib-only — node-sqlite3-wasm has no backup API", rows: 20000, samples: results };
+		out.backup = { note: "engines with a backup API copy a 20k-row database; absence is recorded per engine", rows: 20000, samples: results };
 	} catch (err) {
 		out.errors.backup = String(err?.stack ?? err).slice(0, 600);
 	}
 
-	// --- serialize (lib-only): bytes out of a 20k-row database, and a restore from the bytes.
+	// --- serialize: bytes out of a 20k-row database, and a restore from the bytes. Engines without a
+	// serialize API are recorded as absent (probed per pod, not assumed).
 	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
@@ -1219,12 +1277,25 @@ async function phaseExtras() {
 				rowsAfterRestore: count
 			});
 		}
-		out.serialize = { note: "lib-only — node-sqlite3-wasm has no serialize API", rows: 20000, samples: results };
+		const apiProbe = {};
+		for (const engine of [NS3, NATIVE]) {
+			const dir = freshDir("apiprobe");
+			const h = await freshSampleDb(engine, COMPARISON, "apiprobe");
+			apiProbe[engine] = {
+				backup: typeof h.db.backup === "function",
+				serialize: typeof h.db.serialize === "function",
+				checkpoint: typeof h.db.checkpoint === "function"
+			};
+			h.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+		out.serialize = { note: "the lib and any engine with a serialize API serialize a 20k-row database; the other engines' API surface is probed per pod", rows: 20000, samples: results, otherEngines: apiProbe };
 	} catch (err) {
 		out.errors.serialize = String(err?.stack ?? err).slice(0, 600);
 	}
 
-	// --- WAL checkpoint cost (lib-only): per-checkpoint cost with WAL content pending.
+	// --- WAL checkpoint cost: the lib's checkpoint API and native node:sqlite's pragma both measure
+	// per-checkpoint cost with WAL content pending; node-sqlite3-wasm has no WAL.
 	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
@@ -1256,10 +1327,40 @@ async function phaseExtras() {
 				truncateCheckpointed: truncate.checkpointed
 			});
 		}
+		const nativeResults = [];
+		for (let r = 0; r < 5; r++) {
+			const dir = freshDir("ckpt-native");
+			const { DatabaseSync } = require("node:sqlite");
+			const db = new DatabaseSync(join(dir, "wal.db"));
+			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+			db.exec(SCHEMA);
+			const stmt = db.prepare(INSERT_SQL);
+			const perCheckpoint = [];
+			for (let c = 0; c < 10; c++) {
+				db.exec("BEGIN");
+				for (let i = 0; i < 1000; i++) stmt.run(...row(c * 1000 + i));
+				db.exec("COMMIT");
+				const t0 = hr();
+				const res = db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+				perCheckpoint.push({ ms: round(msOf(t0, hr()), 3), checkpointed: res?.checkpointed });
+			}
+			const t1 = hr();
+			const truncate = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+			db.close();
+			rmSync(dir, { recursive: true, force: true });
+			const sorted = perCheckpoint.map((p) => p.ms).sort((a, b) => a - b);
+			nativeResults.push({
+				round: r,
+				medianMsPerCheckpoint: round(percentile(sorted, 50), 3),
+				p95MsPerCheckpoint: round(percentile(sorted, 95), 3),
+				truncateMs: round(msOf(t1, hr()), 3)
+			});
+		}
 		out.checkpoint = {
-			note: "lib-only — node-sqlite3-wasm has no WAL",
+			note: "the lib's checkpoint API and native node:sqlite's wal_checkpoint pragma measure the same shape; node-sqlite3-wasm has no WAL",
 			rowsPerCheckpointSource: "1000 rows committed before each checkpoint",
-			samples: results
+			samples: results,
+			native: nativeResults
 		};
 	} catch (err) {
 		out.errors.checkpoint = String(err?.stack ?? err).slice(0, 600);
@@ -1269,9 +1370,9 @@ async function phaseExtras() {
 	//     presence is verified in the pilot (compile_options) — where it exists, this is a
 	//     comparison row; where it does not, the cell records the absence.
 	try {
-		const cells = { [CLDMV]: [], [NS3]: [] };
+		const cells = { [CLDMV]: [], [NS3]: [], [NATIVE]: [] };
 		for (let r = 0; r < 5; r++) {
-			for (const engine of r % 2 === 0 ? ENGINES : [...ENGINES].reverse()) {
+			for (const engine of ENGINES.map((_, k) => ENGINES[(k + r) % ENGINES.length])) {
 				const dir = freshDir("fts");
 				const handle = await freshSampleDb(engine, COMPARISON, "fts", { schemas: [SCHEMA, FTS_SCHEMA] });
 				const insert = handle.prepare("INSERT INTO bench_fts (body) VALUES (?)");
@@ -1298,7 +1399,8 @@ async function phaseExtras() {
 		out.fts = {
 			note: "comparison row where the shipped engine carries FTS5 (verified per pod via PRAGMA compile_options)",
 			[CLDMV]: summarizeCells(cells[CLDMV]),
-			[NS3]: summarizeCells(cells[NS3])
+			[NS3]: summarizeCells(cells[NS3]),
+			[NATIVE]: summarizeCells(cells[NATIVE])
 		};
 	} catch (err) {
 		out.errors.fts = String(err?.stack ?? err).slice(0, 600);
@@ -1452,6 +1554,8 @@ async function phaseTwowriter() {
 		out.engines[CLDMV].mechanism =
 			"owner lock is per-process and refcounted: two connections in one process open and contend at the SQLite VFS lock level; a second PROCESS fails at open";
 	if (out.engines[NS3]) out.engines[NS3].mechanism = "both handles stay open; the VFS arbitrates through its <path>.lock directory";
+	if (out.engines[NATIVE])
+		out.engines[NATIVE].mechanism = "both handles stay open; SQLite's own unix VFS arbitrates through real POSIX file locks";
 	return out;
 }
 
