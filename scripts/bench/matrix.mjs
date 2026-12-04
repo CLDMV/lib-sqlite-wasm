@@ -351,13 +351,17 @@ async function sampleSelectRange(engine, scale) {
 // Joins over the record shape: records joined to their tags (2 tables), records joined to tags
 // and the scope row (3 tables). Every join serves 50 records through the secondary index and
 // returns 50 records' tags (150 rows) — or throws if the shape changed.
-async function populateJoinTables(engine, scale) {
+async function populateJoinTables(engine) {
 	const handle = await freshSampleDb(engine, COMPARISON, "join", { schemas: [SCHEMA, TAGS_SCHEMA, SCOPES_SCHEMA] });
 	const insert = handle.prepare(INSERT_SQL);
 	const tag = handle.prepare("INSERT INTO bench_tags (record_id, tag) VALUES (?, ?)");
 	const scope = handle.prepare("INSERT INTO bench_scopes (scope_id, name, quota) VALUES (?, ?, ?)");
 	handle.exec("BEGIN");
-	for (let i = 0; i < 1200; i++) handle.run(insert, row(i));
+	for (let i = 0; i < 1200; i++) {
+		// only the first 50 records live in the queried scope, so each join serves 50 records
+		// through the secondary index and returns their 150 tag rows
+		handle.run(insert, [OWNER, id(i), TYPE, i < 50 ? SCOPE : `org-${i}`, data(i), 1700000000000 + i, 1700000000000 + i, 1]);
+	}
 	for (let i = 0; i < 1200; i++) {
 		for (let t = 0; t < 3; t++) handle.run(tag, [id(i), `tag-${(i + t) % 7}`]);
 	}
@@ -799,7 +803,7 @@ const LIBONLY_WORKLOADS = [
 	{ name: "select-range-small", scale: { ops: 100, rowsPerScan: 50, setRows: 1200, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedSelectRange(handle, scale) },
 	{ name: "mixed-70-30", scale: { ops: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedMixed(handle, scale.ops) },
 	{ name: "open-close", scale: { cycles: 100, samples: 5 }, perOp: (scale) => scale.cycles, run: (handle, scale) => timedOpenClose(handle, scale.cycles) },
-	{ name: "large-rows-10kb", scale: { ops: 100, bytes: 10 * 1024, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedLargeRows(handle, scale) }
+	{ name: "large-rows-10kb", scale: { ops: 100, bytes: 10 * 1024, samples: 5 }, perOp: (scale) => scale.ops, schemas: [BLOBS_SCHEMA], run: (handle, scale) => timedLargeRows(handle, scale) }
 ];
 
 async function timedInsertSingle(handle, ops) {
@@ -915,7 +919,7 @@ async function phaseLibonly() {
 				let effective;
 				let effectiveVerified;
 				for (let r = 0; r < w.scale.samples; r++) {
-					const handle = await freshSampleDb(CLDMV, profile.config, "prof", { strict: false });
+					const handle = await freshSampleDb(CLDMV, profile.config, "prof", { strict: false, schemas: w.schemas ?? [SCHEMA] });
 					effective = handle.effective;
 					effectiveVerified = handle.effectiveVerified;
 					const ms = await w.run(handle, w.scale);
@@ -1216,7 +1220,8 @@ async function phaseTwowriter() {
 							} catch {
 								retries++;
 								const spin = hr();
-								while (msOf(spin, hr()) < 1) {} // 1 ms backoff
+								let spins = 0;
+								while (msOf(spin, hr()) < 1) spins++; // 1 ms busy-wait backoff between retries
 							}
 						}
 					}
@@ -1266,12 +1271,14 @@ result.finishedAt = new Date().toISOString();
 result.lib = await (async () => {
 	// in-pod verification of the loaded build and the shipped engine's version
 	try {
-		const pkg = require("../package.json");
+		const pkg = require("../../package.json");
 		const entry = new URL("../../dist/index.mjs", import.meta.url).pathname;
 		let shippedEngine = "not installed";
 		try {
 			shippedEngine = `node-sqlite3-wasm@${require("node-sqlite3-wasm/package.json").version}`;
-		} catch {}
+		} catch {
+			// the shipped engine is optional; the lib-only phases run without it
+		}
 		return { loadedEntry: entry, packageVersion: pkg.version, shippedEngine };
 	} catch (err) {
 		return { error: String(err?.message ?? err).slice(0, 200) };
