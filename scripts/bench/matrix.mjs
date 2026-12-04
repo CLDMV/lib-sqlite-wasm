@@ -135,13 +135,11 @@ const BLOBS_SCHEMA = "CREATE TABLE bench_blobs (owner TEXT NOT NULL, id TEXT NOT
 
 const INSERT_SQL =
 	"INSERT INTO bench_records (owner, id, record_type, scope_id, data, created_at, updated_at, row_version, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)";
-const UPDATE_SQL =
-	"UPDATE bench_records SET data = ?, updated_at = ?, row_version = row_version + 1 WHERE owner = ? AND id = ?";
+const UPDATE_SQL = "UPDATE bench_records SET data = ?, updated_at = ?, row_version = row_version + 1 WHERE owner = ? AND id = ?";
 const DELETE_SQL = "DELETE FROM bench_records WHERE owner = ? AND id = ?";
 const SELECT_PK_SQL = "SELECT id, data, row_version FROM bench_records WHERE owner = ? AND id = ?";
 // One keyed range scan over the secondary index: 50 consecutive ids of one owner/type/scope.
-const SELECT_RANGE_SQL =
-	"SELECT id, data FROM bench_records WHERE owner = ? AND record_type = ? AND scope_id = ? AND id BETWEEN ? AND ?";
+const SELECT_RANGE_SQL = "SELECT id, data FROM bench_records WHERE owner = ? AND record_type = ? AND scope_id = ? AND id BETWEEN ? AND ?";
 const JOIN2_SQL =
 	"SELECT r.id, t.tag FROM bench_records r JOIN bench_tags t ON t.record_id = r.id WHERE r.owner = ? AND r.record_type = ? AND r.scope_id = ?";
 const JOIN3_SQL =
@@ -185,7 +183,9 @@ async function freshSampleDb(engine, config, tag, { strict = true, schemas = [SC
 	const effSync = SYNC_NAME[handle.effective.synchronous] ?? handle.effective.synchronous;
 	handle.effectiveVerified = effJournal === config.journal && effSync === config.sync;
 	if (!handle.effectiveVerified && strict) {
-		throw new Error(`config verification failed on ${engine}: requested ${config.journal}/${config.sync}, in effect ${effJournal}/${effSync}`);
+		throw new Error(
+			`config verification failed on ${engine}: requested ${config.journal}/${config.sync}, in effect ${effJournal}/${effSync}`
+		);
 	}
 	for (const schema of schemas) handle.exec(schema);
 	return { ...handle, config, dir, dbPath };
@@ -415,7 +415,7 @@ async function sampleMixed(engine, scale) {
 	const ms = msOf(t0, t1);
 	handle.close();
 	rmSync(handle.dir, { recursive: true, force: true });
-	return { ops: scale.ops, ms, writes: Math.floor(scale.ops * 3 / 10) };
+	return { ops: scale.ops, ms, writes: Math.floor((scale.ops * 3) / 10) };
 }
 
 async function sampleOpenClose(engine, scale) {
@@ -618,26 +618,39 @@ const COMPARE_WORKLOADS = [
 	{
 		name: "insert-single-autocommit",
 		// 100 and 1000 ops: the autocommit path commits per op, so at DELETE+FULL it is fsync-bound.
-		scales: [{ ops: 100, samples: 9 }, { ops: 1000, samples: 5 }],
+		scales: [
+			{ ops: 100, samples: 9 },
+			{ ops: 1000, samples: 5 }
+		],
 		sample: sampleInsertSingle
 	},
 	{
 		name: "update-pk-autocommit",
 		// 100 and 1000 ops, autocommit per op (the driver's put/update shape), fsync-bound like insert.
-		scales: [{ ops: 100, samples: 9 }, { ops: 1000, samples: 5 }],
+		scales: [
+			{ ops: 100, samples: 9 },
+			{ ops: 1000, samples: 5 }
+		],
 		sample: sampleUpdatePk
 	},
 	{
 		name: "delete-pk-autocommit",
 		// 100 and 1000 deletes by pk, autocommit per op.
-		scales: [{ ops: 100, samples: 9 }, { ops: 1000, samples: 5 }],
+		scales: [
+			{ ops: 100, samples: 9 },
+			{ ops: 1000, samples: 5 }
+		],
 		sample: sampleDeletePk
 	},
 	{
 		name: "insert-txn-batched",
 		// 1 txn of 100 rows, 1 txn of 1000 rows, and 10 txns of 1000 rows: commit cost amortized
 		// over the batch, and a batch small enough that per-transaction overhead shows.
-		scales: [{ txns: 1, rows: 100, samples: 5 }, { txns: 1, rows: 1000, samples: 7 }, { txns: 10, rows: 1000, samples: 5 }],
+		scales: [
+			{ txns: 1, rows: 100, samples: 5 },
+			{ txns: 1, rows: 1000, samples: 7 },
+			{ txns: 10, rows: 1000, samples: 5 }
+		],
 		sample: sampleInsertTxn
 	},
 	{
@@ -682,7 +695,10 @@ const COMPARE_WORKLOADS = [
 	{
 		name: "open-close",
 		// 50 and 200 open+close cycles on fresh files (config pragmas included: each engine's real path).
-		scales: [{ cycles: 50, samples: 9 }, { cycles: 200, samples: 7 }],
+		scales: [
+			{ cycles: 50, samples: 9 },
+			{ cycles: 200, samples: 7 }
+		],
 		sample: sampleOpenClose
 	},
 	{
@@ -710,7 +726,12 @@ async function phaseCompare() {
 				out.workloads[w.name][scaleKey] = {
 					...summarize(data_.samples),
 					perSample: {
-						[CLDMV]: data_.samples[CLDMV].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) })),
+						[CLDMV]: data_.samples[CLDMV].map((s) => ({
+							round: s.round,
+							pos: s.position,
+							ms: round(s.ms, 3),
+							msPerOp: round(s.ms / s.ops, 5)
+						})),
 						[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
 					}
 				};
@@ -795,15 +816,61 @@ async function phaseDurability() {
 // per sample; the effective config is recorded (not assumed) because the lib may coalesce a setting
 // in WAL mode.
 const LIBONLY_WORKLOADS = [
-	{ name: "insert-single-autocommit", scale: { ops: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedInsertSingle(handle, scale.ops) },
-	{ name: "update-pk-autocommit", scale: { ops: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedUpdatePk(handle, scale.ops) },
-	{ name: "delete-pk-autocommit", scale: { ops: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedDeletePk(handle, scale.ops) },
-	{ name: "insert-txn-1x1000", scale: { txns: 1, rows: 1000, samples: 5 }, perOp: (scale) => scale.txns * scale.rows, run: (handle, scale) => timedInsertTxn(handle, scale) },
-	{ name: "select-pk", scale: { ops: 2000, rows: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedSelectPk(handle, scale.ops) },
-	{ name: "select-range-small", scale: { ops: 100, rowsPerScan: 50, setRows: 1200, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedSelectRange(handle, scale) },
-	{ name: "mixed-70-30", scale: { ops: 1000, samples: 5 }, perOp: (scale) => scale.ops, run: (handle, scale) => timedMixed(handle, scale.ops) },
-	{ name: "open-close", scale: { cycles: 100, samples: 5 }, perOp: (scale) => scale.cycles, run: (handle, scale) => timedOpenClose(handle, scale.cycles) },
-	{ name: "large-rows-10kb", scale: { ops: 100, bytes: 10 * 1024, samples: 5 }, perOp: (scale) => scale.ops, schemas: [BLOBS_SCHEMA], run: (handle, scale) => timedLargeRows(handle, scale) }
+	{
+		name: "insert-single-autocommit",
+		scale: { ops: 1000, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedInsertSingle(handle, scale.ops)
+	},
+	{
+		name: "update-pk-autocommit",
+		scale: { ops: 1000, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedUpdatePk(handle, scale.ops)
+	},
+	{
+		name: "delete-pk-autocommit",
+		scale: { ops: 1000, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedDeletePk(handle, scale.ops)
+	},
+	{
+		name: "insert-txn-1x1000",
+		scale: { txns: 1, rows: 1000, samples: 5 },
+		perOp: (scale) => scale.txns * scale.rows,
+		run: (handle, scale) => timedInsertTxn(handle, scale)
+	},
+	{
+		name: "select-pk",
+		scale: { ops: 2000, rows: 1000, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedSelectPk(handle, scale.ops)
+	},
+	{
+		name: "select-range-small",
+		scale: { ops: 100, rowsPerScan: 50, setRows: 1200, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedSelectRange(handle, scale)
+	},
+	{
+		name: "mixed-70-30",
+		scale: { ops: 1000, samples: 5 },
+		perOp: (scale) => scale.ops,
+		run: (handle, scale) => timedMixed(handle, scale.ops)
+	},
+	{
+		name: "open-close",
+		scale: { cycles: 100, samples: 5 },
+		perOp: (scale) => scale.cycles,
+		run: (handle, scale) => timedOpenClose(handle, scale.cycles)
+	},
+	{
+		name: "large-rows-10kb",
+		scale: { ops: 100, bytes: 10 * 1024, samples: 5 },
+		perOp: (scale) => scale.ops,
+		schemas: [BLOBS_SCHEMA],
+		run: (handle, scale) => timedLargeRows(handle, scale)
+	}
 ];
 
 async function timedInsertSingle(handle, ops) {
@@ -950,7 +1017,17 @@ async function phaseLibonly() {
 // (lib-only), FTS5 (both engines where the module exists — verified in-pod via compile_options),
 // R*Tree (lib-only; the shipped engine has no module).
 async function phaseExtras() {
-	const out = { phase, startedAt: new Date().toISOString(), attach: {}, backup: {}, serialize: {}, checkpoint: {}, fts: {}, rtree: {}, errors: {} };
+	const out = {
+		phase,
+		startedAt: new Date().toISOString(),
+		attach: {},
+		backup: {},
+		serialize: {},
+		checkpoint: {},
+		fts: {},
+		rtree: {},
+		errors: {}
+	};
 
 	// --- attach: attach/detach cycles and a cross-db copy, both engines, interleaved.
 	try {
@@ -988,7 +1065,12 @@ async function phaseExtras() {
 				const count = main.get(main.prepare("SELECT count(*) AS n FROM att.bench_records"), [])?.n;
 				main.close();
 				rmSync(dir, { recursive: true, force: true });
-				cells[engine].push({ round: r, attachDetachMsPerCycle: round(cycleMs / 100, 4), crossDbCopy1000RowsMs: round(copyMs, 3), rowsCopied: count });
+				cells[engine].push({
+					round: r,
+					attachDetachMsPerCycle: round(cycleMs / 100, 4),
+					crossDbCopy1000RowsMs: round(copyMs, 3),
+					rowsCopied: count
+				});
 			}
 		}
 		out.attach = {
@@ -1042,7 +1124,13 @@ async function phaseExtras() {
 			fresh.close();
 			source.close();
 			rmSync(dir, { recursive: true, force: true });
-			results.push({ round: r, serializeMs: round(serializeMs, 3), bytes: bytes.length, reopenMs: round(openMs, 3), rowsAfterRestore: count });
+			results.push({
+				round: r,
+				serializeMs: round(serializeMs, 3),
+				bytes: bytes.length,
+				reopenMs: round(openMs, 3),
+				rowsAfterRestore: count
+			});
 		}
 		out.serialize = { note: "lib-only — node-sqlite3-wasm has no serialize API", rows: 20000, samples: results };
 	} catch (err) {
@@ -1081,7 +1169,11 @@ async function phaseExtras() {
 				truncateCheckpointed: truncate.checkpointed
 			});
 		}
-		out.checkpoint = { note: "lib-only — node-sqlite3-wasm has no WAL", rowsPerCheckpointSource: "1000 rows committed before each checkpoint", samples: results };
+		out.checkpoint = {
+			note: "lib-only — node-sqlite3-wasm has no WAL",
+			rowsPerCheckpointSource: "1000 rows committed before each checkpoint",
+			samples: results
+		};
 	} catch (err) {
 		out.errors.checkpoint = String(err?.stack ?? err).slice(0, 600);
 	}
@@ -1151,7 +1243,11 @@ async function phaseExtras() {
 			rmSync(dir, { recursive: true, force: true });
 			results.push({ round: r, ops: 200, ms, msPerQuery: round(ms / 200, 5), hits });
 		}
-		out.rtree = { note: "lib-only — the shipped engine has no R*Tree module (verified per pod via PRAGMA compile_options)", rows: 10000, samples: results };
+		out.rtree = {
+			note: "lib-only — the shipped engine has no R*Tree module (verified per pod via PRAGMA compile_options)",
+			rows: 10000,
+			samples: results
+		};
 	} catch (err) {
 		out.errors.rtree = String(err?.stack ?? err).slice(0, 600);
 	}
@@ -1163,7 +1259,11 @@ function handleRun(handle, stmt, params) {
 }
 
 function attachSummary(cells) {
-	const median = (values) => percentile([...values].sort((a, b) => a - b), 50);
+	const median = (values) =>
+		percentile(
+			[...values].sort((a, b) => a - b),
+			50
+		);
 	return {
 		samples: cells.length,
 		medianAttachDetachMsPerCycle: round(median(cells.map((c) => c.attachDetachMsPerCycle)), 4),
@@ -1183,66 +1283,80 @@ async function phaseTwowriter() {
 
 	for (const engine of ENGINES) {
 		try {
-		const shape = {};
-		{
-			const dir = freshDir(`tw-${engine}`);
-			const path = join(dir, "tw.db");
-			const a = await openEngine(engine, path, COMPARISON);
-			a.exec(SCHEMA);
-			const b = await openEngine(engine, path, { journal: "delete", sync: "full", lock: "temp", timeout: 0 });
-			const aIns = a.prepare(INSERT_SQL);
-			// b's first write while a holds a write txn:
-			a.exec("BEGIN IMMEDIATE");
-			handleRun(a, aIns, row(0));
-			let busy = {};
-			const t0 = hr();
-			try {
-				b.exec("BEGIN IMMEDIATE");
-				busy = { busyAtBegin: false };
-			} catch (err) {
-				busy = { busyAtBegin: true, latencyMs: round(msOf(t0, hr()), 3), error: String(err?.message ?? err).slice(0, 120), hasErrorCode: "code" in err };
-			}
-			a.exec("COMMIT");
-			// alternating writers with both open: 3 samples of 2 x 50 short txns, retry-on-error
-			// with a 1 ms backoff, counting retries. Distinct id spaces per handle.
-			const alternations = [];
-			for (let s = 0; s < 3; s++) {
-				const bIns = b.prepare(INSERT_SQL);
-				let retries = 0;
-				const t1 = hr();
-				for (let i = 0; i < 50; i++) {
-					for (const [h, ins, base] of [[a, aIns, 2000], [b, bIns, 6000]]) {
-						for (let attempt = 0; ; attempt++) {
-							if (attempt > RETRY_CAP) throw new Error(`${engine} alternation retry cap exceeded`);
-							try {
-								h.exec("BEGIN IMMEDIATE");
-								handleRun(h, ins, row(base + s * 10000 + i));
-								h.exec("COMMIT");
-								break;
-							} catch {
-								retries++;
-								const spin = hr();
-								let ___backoff = 0;
-								while (msOf(spin, hr()) < 1) ___backoff++; // 1 ms busy-wait backoff between retries
+			const shape = {};
+			{
+				const dir = freshDir(`tw-${engine}`);
+				const path = join(dir, "tw.db");
+				const a = await openEngine(engine, path, COMPARISON);
+				a.exec(SCHEMA);
+				const b = await openEngine(engine, path, { journal: "delete", sync: "full", lock: "temp", timeout: 0 });
+				const aIns = a.prepare(INSERT_SQL);
+				// b's first write while a holds a write txn:
+				a.exec("BEGIN IMMEDIATE");
+				handleRun(a, aIns, row(0));
+				let busy = {};
+				const t0 = hr();
+				try {
+					b.exec("BEGIN IMMEDIATE");
+					busy = { busyAtBegin: false };
+				} catch (err) {
+					busy = {
+						busyAtBegin: true,
+						latencyMs: round(msOf(t0, hr()), 3),
+						error: String(err?.message ?? err).slice(0, 120),
+						hasErrorCode: "code" in err
+					};
+				}
+				a.exec("COMMIT");
+				// alternating writers with both open: 3 samples of 2 x 50 short txns, retry-on-error
+				// with a 1 ms backoff, counting retries. Distinct id spaces per handle.
+				const alternations = [];
+				for (let s = 0; s < 3; s++) {
+					const bIns = b.prepare(INSERT_SQL);
+					let retries = 0;
+					const t1 = hr();
+					for (let i = 0; i < 50; i++) {
+						for (const [h, ins, base] of [
+							[a, aIns, 2000],
+							[b, bIns, 6000]
+						]) {
+							for (let attempt = 0; ; attempt++) {
+								if (attempt > RETRY_CAP) throw new Error(`${engine} alternation retry cap exceeded`);
+								try {
+									h.exec("BEGIN IMMEDIATE");
+									handleRun(h, ins, row(base + s * 10000 + i));
+									h.exec("COMMIT");
+									break;
+								} catch {
+									retries++;
+									const spin = hr();
+									let ___backoff = 0;
+									while (msOf(spin, hr()) < 1) ___backoff++; // 1 ms busy-wait backoff between retries
+								}
 							}
 						}
 					}
+					alternations.push({ totalMs: round(msOf(t1, hr()), 2), busyRetries: retries });
 				}
-				alternations.push({ totalMs: round(msOf(t1, hr()), 2), busyRetries: retries });
+				const aCount = a.get(a.prepare("SELECT count(*) AS n FROM bench_records"), [])?.n;
+				a.close();
+				b.close();
+				rmSync(dir, { recursive: true, force: true });
+				shape.secondWriterWhileFirstHoldsTx = busy;
+				shape.alternatingWriters = {
+					turnsPerWriter: 50,
+					samples: alternations,
+					medianTotalMs: round(
+						percentile(
+							alternations.map((alt) => alt.totalMs).sort((x, y) => x - y),
+							50
+						),
+						2
+					),
+					rowsLanded: aCount
+				};
 			}
-			const aCount = a.get(a.prepare("SELECT count(*) AS n FROM bench_records"), [])?.n;
-			a.close();
-			b.close();
-			rmSync(dir, { recursive: true, force: true });
-			shape.secondWriterWhileFirstHoldsTx = busy;
-			shape.alternatingWriters = {
-				turnsPerWriter: 50,
-				samples: alternations,
-				medianTotalMs: round(percentile(alternations.map((alt) => alt.totalMs).sort((x, y) => x - y), 50), 2),
-				rowsLanded: aCount
-			};
-		}
-		out.engines[engine] = shape;
+			out.engines[engine] = shape;
 		} catch (err) {
 			out.errors[engine] = String(err?.stack ?? err).slice(0, 600);
 		}
@@ -1267,7 +1381,14 @@ function summarizeCells(cells) {
 	};
 }
 
-const phases = { pilot: phasePilot, compare: phaseCompare, durability: phaseDurability, libonly: phaseLibonly, extras: phaseExtras, twowriter: phaseTwowriter };
+const phases = {
+	pilot: phasePilot,
+	compare: phaseCompare,
+	durability: phaseDurability,
+	libonly: phaseLibonly,
+	extras: phaseExtras,
+	twowriter: phaseTwowriter
+};
 const result = await phases[phase]();
 result.finishedAt = new Date().toISOString();
 result.lib = await (async () => {
