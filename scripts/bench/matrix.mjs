@@ -605,37 +605,52 @@ async function phasePilot() {
 	out.walCleanup = {};
 	{
 		const shapes = [
-			["open+close", async (dir, name) => {
-				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
-				db.close();
-			}],
-			["open+write+close", async (dir, name) => {
-				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
-				db.execute("create table t (x)");
-				db.execute("insert into t values (1)");
-				db.close();
-			}],
-			["open+write+checkpoint+close", async (dir, name) => {
-				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
-				db.execute("create table t (x)");
-				db.execute("insert into t values (1)");
-				await db.checkpoint("passive");
-				db.close();
-			}],
-			["readonly+close", async (dir, name) => {
-				const write = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
-				write.execute("create table t (x)");
-				write.close();
-				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp", readonly: true });
-				db.prepare("select count(*) from t").get();
-				db.close();
-			}],
-			["open+rolled-back-tx+close", async (dir, name) => {
-				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
-				db.execute("create table t (x)");
-				db.execute("begin; insert into t values (1); rollback;");
-				db.close();
-			}]
+			[
+				"open+close",
+				async (dir, name) => {
+					const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+					db.close();
+				}
+			],
+			[
+				"open+write+close",
+				async (dir, name) => {
+					const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+					db.execute("create table t (x)");
+					db.execute("insert into t values (1)");
+					db.close();
+				}
+			],
+			[
+				"open+write+checkpoint+close",
+				async (dir, name) => {
+					const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+					db.execute("create table t (x)");
+					db.execute("insert into t values (1)");
+					await db.checkpoint("passive");
+					db.close();
+				}
+			],
+			[
+				"readonly+close",
+				async (dir, name) => {
+					const write = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+					write.execute("create table t (x)");
+					write.close();
+					const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp", readonly: true });
+					db.prepare("select count(*) from t").get();
+					db.close();
+				}
+			],
+			[
+				"open+rolled-back-tx+close",
+				async (dir, name) => {
+					const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+					db.execute("create table t (x)");
+					db.execute("begin; insert into t values (1); rollback;");
+					db.close();
+				}
+			]
 		];
 		for (const [shape, run] of shapes) {
 			const dir = freshDir("walclean");
