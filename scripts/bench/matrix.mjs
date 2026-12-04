@@ -599,6 +599,78 @@ async function phasePilot() {
 		out.buildVerification.bundleDirSyncMarker = bundle.includes("dirSync");
 	}
 
+	// WAL cleanup on close (the F5a cell): five close shapes, checking whether a -wal file is left
+	// behind. The prior pass recorded a 0-byte -wal after a clean close; this probe reproduces the
+	// shapes that check would have gone through.
+	out.walCleanup = {};
+	{
+		const shapes = [
+			["open+close", async (dir, name) => {
+				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+				db.close();
+			}],
+			["open+write+close", async (dir, name) => {
+				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+				db.execute("create table t (x)");
+				db.execute("insert into t values (1)");
+				db.close();
+			}],
+			["open+write+checkpoint+close", async (dir, name) => {
+				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+				db.execute("create table t (x)");
+				db.execute("insert into t values (1)");
+				await db.checkpoint("passive");
+				db.close();
+			}],
+			["readonly+close", async (dir, name) => {
+				const write = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+				write.execute("create table t (x)");
+				write.close();
+				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp", readonly: true });
+				db.prepare("select count(*) from t").get();
+				db.close();
+			}],
+			["open+rolled-back-tx+close", async (dir, name) => {
+				const db = await sqlite.open(join(dir, name), { journal: "wal", sync: "normal", lock: "temp" });
+				db.execute("create table t (x)");
+				db.execute("begin; insert into t values (1); rollback;");
+				db.close();
+			}]
+		];
+		for (const [shape, run] of shapes) {
+			const dir = freshDir("walclean");
+			const name = `${shape.replace(/[^a-z+]/g, "")}.db`;
+			try {
+				await run(dir, name);
+				out.walCleanup[shape] = { walExists: existsSync(join(dir, `${name}-wal`)) };
+			} catch (err) {
+				out.walCleanup[shape] = { error: String(err?.message ?? err).slice(0, 140) };
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	// GeoPoly (the F5b cell): a well-formed GeoJSON polygon's signed area, and the module's
+	// function surface against upstream SQLite 3.54.1.
+	out.geopoly = {};
+	{
+		const dir = freshDir("geopoly");
+		const db = await sqlite.open(join(dir, "g.db"), { journal: "delete", sync: "full", lock: "temp" });
+		const CCW = '[["0,0"],["1,0"],["1,1"],["0,1"],["0,0"]]';
+		const CW = '[["0,0"],["0,1"],["1,1"],["1,0"],["0,0"]]';
+		out.geopoly.areaCounterClockwise = db.prepare("select geopoly_area(?) as a").get(CCW)?.a;
+		out.geopoly.areaClockwise = db.prepare("select geopoly_area(?) as a").get(CW)?.a;
+		let valid;
+		try {
+			valid = { exists: true, value: db.prepare("select geopoly_is_valid(?) as a").get(CCW)?.a };
+		} catch (err) {
+			valid = { exists: false, code: err?.code, number: err?.number, message: String(err?.message ?? err).slice(0, 100) };
+		}
+		out.geopoly.isValidFunction = valid;
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+
 	// calibration: autocommit FULL insert, keyed read, open+close — both engines.
 	out.calibration = {};
 	for (const engine of ENGINES) {
