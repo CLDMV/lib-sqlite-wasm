@@ -440,9 +440,9 @@ describe("OPFS storage", () => {
 
 	it("attaches in-memory databases with memory storage", async () => {
 		const db = await memory();
-		await db.attach("side.db", "side");
+		await db.attach("side.db", "side", { storage: "memory" });
 		await db.execute("create table side.t(a)");
-		await expect(db.attach("other.db", "side")).rejects.toThrow(/already in use/);
+		await expect(db.attach("other.db", "side", { storage: "memory" })).rejects.toThrow(/already in use/);
 		await db.detach("side");
 		await db.close();
 	});
