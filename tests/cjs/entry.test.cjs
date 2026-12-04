@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:16-08:00 (1795642216)
+ *	@Last modified time: 2026-12-04T07:57:59-08:00 (1796399879)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,9 +25,10 @@ const dist = path.resolve(__dirname, "..", "..", "dist");
 test("dist/index.cjs re-exports dist/index.mjs", () => {
 	const cjs = require(path.join(dist, "index.cjs"));
 	// Node's require(esm) adds __esModule when the module has a default export.
-	assert.deepEqual(Object.keys(cjs).sort(), ["__esModule", "default", "err", "error", "open"]);
+	assert.deepEqual(Object.keys(cjs).sort(), ["__esModule", "default", "err", "error", "kinds", "open"]);
 	assert.equal(cjs.default.open, cjs.open);
 	assert.equal(cjs.err, cjs.error);
+	assert.equal(cjs.kinds.rank(null), 0);
 });
 
 // require(esm) can't wait for top-level await, so the wasm must load lazily; this opens a database through the shim.
