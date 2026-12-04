@@ -7,6 +7,32 @@ engine honestly supports (its VFS has no WAL; verified by run, not assumed), so 
 configuration where the two engines can be compared fairly. The lib's WAL profiles are reported in
 their own section and are never comparison rows.
 
+## Status: interim snapshot — not a completed evaluation
+
+These numbers are an **interim snapshot**, measured on 2026-12-03 at lib SHA **b6c4c91a**
+(`fix/vacuum-into-noop`, one commit on the 0.2.3 release). Lib work is still in flight; a cold reader
+should not take this document for a final evaluation.
+
+Open blockers at measurement time:
+
+- **F1 — memory-connection attach.** `db.attach(file)` with default storage silently attaches an EMPTY
+  memory database under the file's path (no error, the file's data invisible), an explicit
+  `storage: "fs"` attach fails `SQLITE_CANTOPEN`, and after any attach attempt on a path every later
+  attach of that path in the same process fails too (the route is never cleaned up).
+- **F2 — memory-connection backup default.** `db.backup(path)` on a memory connection silently writes
+  nothing — no throw, no file. With `storage: "fs"` named explicitly it works.
+- **F4/F5 — minor, maintainer's call.** A write beyond a size limit surfaces as catchable
+  `SQLITE_IOERR_WRITE` (778) with the raw fs error as `cause` instead of `SQLITE_FULL` (13); plus a
+  few doc/behavior notes (0-byte `-wal` left on clean close, journal pragma options on memory
+  connections, unexplained 3.4x read gap on the truncate profile).
+
+The verdict as of this snapshot is **"replace-after-fixes", not replace-ready**. The migration
+decision is explicitly **PENDING** on three things: the F1/F2 fixes (landing on a stacked branch), the
+outcome of the lock design ruling (lib lock precedence — recorded, not decided here), and a re-run of
+the affected conformance cells on the stacked tip. The performance numbers on this page were taken
+before those fixes and are unaffected by them (none of the open blockers touches the fs-backed write
+or read paths measured here), but they describe this SHA only.
+
 ## Environment
 
 Every run happened in a throwaway k3s-test pod on the org's CI runner node:
