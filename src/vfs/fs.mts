@@ -57,6 +57,7 @@ import {
 	fsyncSync,
 	ftruncateSync,
 	mkdirSync,
+	rmdirSync,
 	openSync,
 	readFileSync,
 	readSync,
@@ -149,6 +150,12 @@ interface handle {
 	lock?: string;
 	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
 	dirSync: boolean;
+}
+
+/** This host's name; constant for the process's lifetime, but not free to read (node:os reads the kernel). */
+let hostName: string | undefined;
+function host(): string {
+	return (hostName ??= hostname());
 }
 
 /** Owner locks this process holds, by lock directory. */
@@ -299,7 +306,7 @@ function readOwner(directory: string): owner | undefined {
 
 /** Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live. */
 function alive(record: owner): boolean {
-	if (record.hostname !== hostname()) return true;
+	if (record.hostname !== host()) return true;
 	try {
 		process.kill(record.pid, 0);
 		return true;
@@ -324,7 +331,14 @@ function remove(directory: string, root: string): void {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
 	}
-	rmSync(grave, { recursive: true, force: true });
+	// The grave holds one file (owner.json) and, while a stale lock was being taken over, a `reap` directory with
+	// one of its own; removing those directly spares the recursive removal's directory reads.
+	try {
+		unlinkSync(join(grave, "owner.json"));
+		rmdirSync(grave);
+	} catch {
+		rmSync(grave, { recursive: true, force: true });
+	}
 }
 
 /**
@@ -375,7 +389,7 @@ function hold(directory: string, record: owner): void {
 
 /** A fresh owner record for this process. */
 function self(): owner {
-	return { pid: process.pid, hostname: hostname(), started: new Date().toISOString() };
+	return { pid: process.pid, hostname: host(), started: new Date().toISOString() };
 }
 
 /** One attempt at `directory` until it is either ours or held by a live owner. */
