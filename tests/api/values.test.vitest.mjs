@@ -102,6 +102,26 @@ describe("values", () => {
 		db.close();
 	});
 
+	it("keeps every byte of a TEXT value that contains a NUL", async () => {
+		const db = await memory();
+		db.execute("create table t (k text primary key, v text)");
+		const value = "a\0b\0c";
+		db.prepare("insert into t values (?, ?)").run("k\u000001", value);
+		const row = db.prepare("select v, hex(v) as h, length(cast(v as blob)) as bytes from t where k = ?").get("k\u000001");
+		expect(row.v).toBe(value);
+		// every stored byte, read back: hex() sees the NULs too
+		expect(row.h).toBe(Buffer.from(value, "utf8").toString("hex"));
+		expect(row.bytes).toBe(Buffer.byteLength(value, "utf8"));
+		// json_extract over a JSON document carrying an escaped NUL decodes it back whole
+		db.execute("create table docs (id integer primary key, doc text)");
+		db.prepare("insert into docs (doc) values (?)").run(JSON.stringify({ k: value }));
+		expect(db.prepare("select json_extract(doc, '$.k') as j from docs").get().j).toBe(value);
+		// a key that differs only past the NUL stays a distinct row
+		db.prepare("insert into t values (?, ?)").run("k\u000002", "other");
+		expect(db.prepare("select v from t where k = ?").get("k\u000002").v).toBe("other");
+		db.close();
+	});
+
 	it("reports a bind SQLite refuses", async () => {
 		const db = await memory();
 		const state = connection(db);

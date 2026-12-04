@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview Correctness probe for TEXT holding embedded NUL bytes, this library against native `node:sqlite`
- * and the shipped node-sqlite3-wasm.
+ * and node-sqlite3-wasm.
  *
  * SQLite stores TEXT byte-length aware (the C API takes explicit byte counts), so a value like "a\0b" is a legal,
  * fully-preserved 3-byte string: native `node:sqlite` binds, stores, extracts and matches it exactly. A JS layer that
@@ -38,13 +38,13 @@
  *       boundary — the same engine that truncates at the boundary stores and reads it fully here.
  *
  * Ground truth is SQLite's own semantics, so a case passes when the engine returns exactly what native `node:sqlite`
- * returns. The library and `node:sqlite` are expected to agree on every case; the shipped engine truncates at the
- * boundary on all of them (measured: node-sqlite3-wasm 0.8.61; the 0.8.58 rummage hit behaves the same).
+ * returns. The library and `node:sqlite` are expected to agree on every case; node-sqlite3-wasm truncates at the
+ * boundary on all of them (measured: 0.8.61).
  *
  *   npm run build
  *   node scripts/bench/nul-text.mjs
  *
- * The shipped engine is optional: without it, only the library and `node:sqlite` run. To compare, install it for the
+ * node-sqlite3-wasm is optional: without it, only the library and `node:sqlite` run. To compare, install it for the
  * run (it is a dependency of the probe, not of the package):
  *
  *   npm i --no-save node-sqlite3-wasm@0.8.61
@@ -67,11 +67,11 @@ try {
 	// Node < 22.5 has no built-in engine; the probe runs without the native reference column.
 }
 
-let shippedDatabase;
+let wasmDatabase;
 try {
-	({ Database: shippedDatabase } = require("node-sqlite3-wasm"));
+	({ Database: wasmDatabase } = require("node-sqlite3-wasm"));
 } catch {
-	// No shipped engine to compare against: only the library and node:sqlite run.
+	// node-sqlite3-wasm not installed: nothing to compare against: only the library and node:sqlite run.
 }
 
 /** The value under test and the same value composed inside SQL. */
@@ -118,8 +118,8 @@ function openNodeSqlite(directory) {
 }
 
 /** node-sqlite3-wasm: db.run(sql, params) with a parameter array. */
-function openShipped(directory) {
-	const db = new shippedDatabase(join(directory, "shipped.db"));
+function openWasm(directory) {
+	const db = new wasmDatabase(join(directory, "wasm.db"));
 	return {
 		run: (sql, ...params) => db.run(sql, params),
 		all: (sql, ...params) => db.all(sql, params),
@@ -245,7 +245,7 @@ const directory = mkdtempSync(join(tmpdir(), "probe-nul-text-"));
 const engines = [
 	{ name: "@cldmv/sqlite-wasm (this build)", open: openLibrary },
 	...(nodeSqlite === undefined ? [] : [{ name: "node:sqlite (native)", open: openNodeSqlite }]),
-	...(shippedDatabase === undefined ? [] : [{ name: "node-sqlite3-wasm", open: openShipped }])
+	...(wasmDatabase === undefined ? [] : [{ name: "node-sqlite3-wasm", open: openWasm }])
 ];
 
 const report = {};
