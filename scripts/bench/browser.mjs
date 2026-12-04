@@ -77,11 +77,11 @@ const fresh = async (name) => {
 {
 	const db = await fresh("reads.db");
 	const insert = db.prepare(INSERT);
-	db.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
+	await db.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
 	const select = db.prepare(SELECT);
 	for (let i = 0; i < 20; i++) select.get(owner, id(i));
 	const t0 = performance.now();
-	for (let i = 0; i < 2000; i++) select.get(owner, id(i % 1000));
+	for (let i = 0; i < 2000; i++) await select.get(owner, id(i % 1000));
 	results.keyedReadMsPerRead = (performance.now() - t0) / 2000;
 	await db.close();
 }
@@ -92,7 +92,7 @@ const fresh = async (name) => {
 	const insert = db.prepare(INSERT);
 	const t0 = performance.now();
 	for (let t = 0; t < 10; t++) {
-		db.transaction(() => { for (let i = 0; i < OPS / 10; i++) insert.run(...row(t * (OPS / 10) + i)); });
+		await db.transaction(() => { for (let i = 0; i < OPS / 10; i++) insert.run(...row(t * (OPS / 10) + i)); });
 	}
 	results.batchedWriteMsPerOp = (performance.now() - t0) / OPS;
 	await db.close();
@@ -103,7 +103,7 @@ const fresh = async (name) => {
 	const db = await fresh("auto.db");
 	const insert = db.prepare(INSERT);
 	const t0 = performance.now();
-	for (let i = 0; i < OPS; i++) insert.run(...row(i));
+	for (let i = 0; i < OPS; i++) await insert.run(...row(i));
 	results.autocommitWriteMsPerOp = (performance.now() - t0) / OPS;
 	await db.close();
 }
@@ -112,7 +112,7 @@ const fresh = async (name) => {
 {
 	const db = await fresh("backup-src.db");
 	const insert = db.prepare(INSERT);
-	db.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
+	await db.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
 	const times = [];
 	for (let i = 0; i < 5; i++) {
 		const t0 = performance.now();
@@ -131,10 +131,10 @@ const fresh = async (name) => {
 	other.execute(SCHEMA);
 	await other.close();
 	const insert = main.prepare(INSERT);
-	main.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
+	await main.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
 	await main.attach("attach-other.db", "att");
 	const t0 = performance.now();
-	main.execute("insert into att.bench_records select * from main.bench_records");
+	await main.execute("insert into att.bench_records select * from main.bench_records");
 	results.attachCopy1000RowsMs = performance.now() - t0;
 	results.attachCopiedRows = main.prepare("select count(*) as n from att.bench_records").get().n;
 	await main.close();
@@ -155,7 +155,7 @@ const tab = params.get("tab");
 const base = Number(params.get("base"));
 const name = params.get("db");
 const db = await client.connect("/db-worker.mjs", name, { journal: "wal", share: true });
-db.execute("create table if not exists bench_records (owner text not null, id text not null, data text not null, primary key (owner, id))");
+await db.execute("create table if not exists bench_records (owner text not null, id text not null, data text not null, primary key (owner, id))");
 const INSERT = "insert into bench_records (owner, id, data) values (?, ?, ?)";
 const insert = db.prepare(INSERT);
 const owner = "@cldmv/acme-ext-bench";
@@ -172,6 +172,7 @@ window.__turn = async (turn, turns) => {
 				break;
 			} catch (error) {
 				retries++;
+				window.__lastError = String(error && error.message ? error.message : error).slice(0, 200);
 				const spin = performance.now();
 				while (performance.now() - spin < 1) {}
 			}
@@ -179,7 +180,7 @@ window.__turn = async (turn, turns) => {
 	}
 	return { ms: performance.now() - t0, retries };
 };
-window.__count = () => db.prepare("select count(*) as n from bench_records").get().n;
+window.__count = () => { try { return db.prepare("select count(*) as n from bench_records").get().n; } catch (error) { return { error: String(error && error.message ? error.message : error).slice(0, 200) }; } };
 window.__tabReady = true;
 </script></body></html>
 `;
@@ -248,6 +249,8 @@ await tabB.waitForFunction(() => window.__tabReady === true, undefined, { timeou
 		totalMsB: Math.round(totalMs.B),
 		retriesA: retries.A,
 		retriesB: retries.B,
+		lastErrorTabA: await tabA.evaluate(() => window.__lastError ?? null),
+		lastErrorTabB: await tabB.evaluate(() => window.__lastError ?? null),
 		rowsLanded: await tabA.evaluate(() => window.__count())
 	};
 }
