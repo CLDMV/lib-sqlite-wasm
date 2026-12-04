@@ -1060,7 +1060,7 @@ async function phaseExtras() {
 			const perCheckpoint = [];
 			for (let c = 0; c < 10; c++) {
 				db.exec("BEGIN");
-				for (let i = 0; i < 1000; i++) handleRun(db, stmt, row(c * 1000 + i));
+				for (let i = 0; i < 1000; i++) stmt.run(...row(c * 1000 + i));
 				db.exec("COMMIT");
 				const t0 = hr();
 				const result = await db.checkpoint("passive");
@@ -1101,12 +1101,14 @@ async function phaseExtras() {
 					handle.run(insert, [`alpha bravo charlie delta echo foxtrot golf hotel india juliet doc-${i} kilo limo mike`]);
 				}
 				handle.exec("COMMIT");
+				// selective phrase queries: '"doc 42"' matches the one document whose body carries
+				// that token pair, so the cell measures query execution, not row materialization
 				const match = handle.prepare("SELECT rowid FROM bench_fts WHERE bench_fts MATCH ?");
-				for (let i = 0; i < 10; i++) handle.all(match, ["alpha AND india"]);
+				for (let i = 0; i < 10; i++) handle.all(match, ['"doc 42"']);
 				const t0 = hr();
 				let hits = 0;
 				for (let i = 0; i < 200; i++) {
-					hits += handle.all(match, ["alpha AND india"]).length;
+					hits += handle.all(match, [`"doc ${i}"`]).length;
 				}
 				const ms = msOf(t0, hr());
 				handle.close();
@@ -1220,8 +1222,8 @@ async function phaseTwowriter() {
 							} catch {
 								retries++;
 								const spin = hr();
-								let spins = 0;
-								while (msOf(spin, hr()) < 1) spins++; // 1 ms busy-wait backoff between retries
+								let ___backoff = 0;
+								while (msOf(spin, hr()) < 1) ___backoff++; // 1 ms busy-wait backoff between retries
 							}
 						}
 					}
