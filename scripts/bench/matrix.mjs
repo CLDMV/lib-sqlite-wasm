@@ -696,19 +696,23 @@ const COMPARE_WORKLOADS = [
 ];
 
 async function phaseCompare() {
-	const out = { phase, startedAt: new Date().toISOString(), config: COMPARISON, workloads: {} };
+	const out = { phase, startedAt: new Date().toISOString(), config: COMPARISON, workloads: {}, errors: {} };
 	for (const w of COMPARE_WORKLOADS) {
 		if (filters.length > 0 && !filters.some((f) => w.name.toLowerCase().includes(f))) continue;
-		const raw = await interleave(w.sample, w.scales);
-		out.workloads[w.name] = {};
-		for (const [scaleKey, data_] of Object.entries(raw)) {
-			out.workloads[w.name][scaleKey] = {
-				...summarize(data_.samples),
-				perSample: {
-					[CLDMV]: data_.samples[CLDMV].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) })),
-					[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
-				}
-			};
+		try {
+			const raw = await interleave(w.sample, w.scales);
+			out.workloads[w.name] = {};
+			for (const [scaleKey, data_] of Object.entries(raw)) {
+				out.workloads[w.name][scaleKey] = {
+					...summarize(data_.samples),
+					perSample: {
+						[CLDMV]: data_.samples[CLDMV].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) })),
+						[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
+					}
+				};
+			}
+		} catch (err) {
+			out.errors[w.name] = String(err?.stack ?? err).slice(0, 600);
 		}
 	}
 	return out;
@@ -895,7 +899,7 @@ async function timedLargeRows(handle, scale) {
 }
 
 async function phaseLibonly() {
-	const out = { phase, startedAt: new Date().toISOString(), note: "lib-only profiles — not comparison rows", profiles: {} };
+	const out = { phase, startedAt: new Date().toISOString(), note: "lib-only profiles — not comparison rows", profiles: {}, errors: {} };
 	const PROFILES = [
 		{ label: "wal+normal", config: { journal: "wal", sync: "normal" } },
 		{ label: "wal+full", config: { journal: "wal", sync: "full" } },
@@ -906,29 +910,33 @@ async function phaseLibonly() {
 		out.profiles[profile.label] = { requested: profile.config, workloads: {} };
 		for (const w of LIBONLY_WORKLOADS) {
 			if (filters.length > 0 && !filters.some((f) => w.name.toLowerCase().includes(f))) continue;
-			const results = [];
-			let effective;
-			let effectiveVerified;
-			for (let r = 0; r < w.scale.samples; r++) {
-				const handle = await freshSampleDb(CLDMV, profile.config, "prof", { strict: false });
-				effective = handle.effective;
-				effectiveVerified = handle.effectiveVerified;
-				const ms = await w.run(handle, w.scale);
-				handle.close();
-				rmSync(handle.dir, { recursive: true, force: true });
-				results.push(ms);
+			try {
+				const results = [];
+				let effective;
+				let effectiveVerified;
+				for (let r = 0; r < w.scale.samples; r++) {
+					const handle = await freshSampleDb(CLDMV, profile.config, "prof", { strict: false });
+					effective = handle.effective;
+					effectiveVerified = handle.effectiveVerified;
+					const ms = await w.run(handle, w.scale);
+					handle.close();
+					rmSync(handle.dir, { recursive: true, force: true });
+					results.push(ms);
+				}
+				const sorted = [...results].sort((a, b) => a - b);
+				out.profiles[profile.label].workloads[w.name] = {
+					scale: w.scale,
+					samples: w.scale.samples,
+					medianMs: round(percentile(sorted, 50), 2),
+					p95Ms: round(percentile(sorted, 95), 2),
+					medianMsPerOp: round(percentile(sorted, 50) / w.perOp(w.scale), 5),
+					allMs: results.map((m) => round(m, 3))
+				};
+				out.profiles[profile.label].effective = effective;
+				out.profiles[profile.label].effectiveVerified = effectiveVerified;
+			} catch (err) {
+				out.errors[`${profile.label}/${w.name}`] = String(err?.stack ?? err).slice(0, 600);
 			}
-			const sorted = [...results].sort((a, b) => a - b);
-			out.profiles[profile.label].workloads[w.name] = {
-				scale: w.scale,
-				samples: w.scale.samples,
-				medianMs: round(percentile(sorted, 50), 2),
-				p95Ms: round(percentile(sorted, 95), 2),
-				medianMsPerOp: round(percentile(sorted, 50) / w.perOp(w.scale), 5),
-				allMs: results.map((m) => round(m, 3))
-			};
-			out.profiles[profile.label].effective = effective;
-			out.profiles[profile.label].effectiveVerified = effectiveVerified;
 		}
 	}
 	return out;
@@ -938,10 +946,10 @@ async function phaseLibonly() {
 // (lib-only), FTS5 (both engines where the module exists — verified in-pod via compile_options),
 // R*Tree (lib-only; the shipped engine has no module).
 async function phaseExtras() {
-	const out = { phase, startedAt: new Date().toISOString(), attach: {}, backup: {}, serialize: {}, checkpoint: {}, fts: {}, rtree: {} };
+	const out = { phase, startedAt: new Date().toISOString(), attach: {}, backup: {}, serialize: {}, checkpoint: {}, fts: {}, rtree: {}, errors: {} };
 
 	// --- attach: attach/detach cycles and a cross-db copy, both engines, interleaved.
-	{
+	try {
 		const cells = { [CLDMV]: [], [NS3]: [] };
 		for (let r = 0; r < 5; r++) {
 			for (const engine of r % 2 === 0 ? ENGINES : [...ENGINES].reverse()) {
@@ -984,10 +992,12 @@ async function phaseExtras() {
 			[CLDMV]: attachSummary(cells[CLDMV]),
 			[NS3]: attachSummary(cells[NS3])
 		};
+	} catch (err) {
+		out.errors.attach = String(err?.stack ?? err).slice(0, 600);
 	}
 
 	// --- backup (lib-only; the shipped engine has no backup API): copies a 20k-row database.
-	{
+	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
 			const dir = freshDir("backup");
@@ -1004,10 +1014,12 @@ async function phaseExtras() {
 			results.push({ round: r, ms: round(ms, 3), targetBytes: bytes });
 		}
 		out.backup = { note: "lib-only — node-sqlite3-wasm has no backup API", rows: 20000, samples: results };
+	} catch (err) {
+		out.errors.backup = String(err?.stack ?? err).slice(0, 600);
 	}
 
 	// --- serialize (lib-only): bytes out of a 20k-row database, and a restore from the bytes.
-	{
+	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
 			const dir = freshDir("serialize");
@@ -1029,10 +1041,12 @@ async function phaseExtras() {
 			results.push({ round: r, serializeMs: round(serializeMs, 3), bytes: bytes.length, reopenMs: round(openMs, 3), rowsAfterRestore: count });
 		}
 		out.serialize = { note: "lib-only — node-sqlite3-wasm has no serialize API", rows: 20000, samples: results };
+	} catch (err) {
+		out.errors.serialize = String(err?.stack ?? err).slice(0, 600);
 	}
 
 	// --- WAL checkpoint cost (lib-only): per-checkpoint cost with WAL content pending.
-	{
+	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
 			const dir = freshDir("ckpt");
@@ -1064,12 +1078,14 @@ async function phaseExtras() {
 			});
 		}
 		out.checkpoint = { note: "lib-only — node-sqlite3-wasm has no WAL", rowsPerCheckpointSource: "1000 rows committed before each checkpoint", samples: results };
+	} catch (err) {
+		out.errors.checkpoint = String(err?.stack ?? err).slice(0, 600);
 	}
 
 	// --- FTS5: insert 10k documents, then 200 MATCH queries. The shipped engine's FTS5 module
 	//     presence is verified in the pilot (compile_options) — where it exists, this is a
 	//     comparison row; where it does not, the cell records the absence.
-	{
+	try {
 		const cells = { [CLDMV]: [], [NS3]: [] };
 		for (let r = 0; r < 5; r++) {
 			for (const engine of r % 2 === 0 ? ENGINES : [...ENGINES].reverse()) {
@@ -1099,10 +1115,12 @@ async function phaseExtras() {
 			[CLDMV]: summarizeCells(cells[CLDMV]),
 			[NS3]: summarizeCells(cells[NS3])
 		};
+	} catch (err) {
+		out.errors.fts = String(err?.stack ?? err).slice(0, 600);
 	}
 
 	// --- R*Tree: insert 10k rectangles, then 200 overlap queries (lib-only).
-	{
+	try {
 		const results = [];
 		for (let r = 0; r < 5; r++) {
 			const dir = freshDir("rtree");
@@ -1128,6 +1146,8 @@ async function phaseExtras() {
 			results.push({ round: r, ops: 200, ms, msPerQuery: round(ms / 200, 5), hits });
 		}
 		out.rtree = { note: "lib-only — the shipped engine has no R*Tree module (verified per pod via PRAGMA compile_options)", rows: 10000, samples: results };
+	} catch (err) {
+		out.errors.rtree = String(err?.stack ?? err).slice(0, 600);
 	}
 	return out;
 }
@@ -1153,9 +1173,10 @@ function attachSummary(cells) {
 const RETRY_CAP = 5000;
 
 async function phaseTwowriter() {
-	const out = { phase, startedAt: new Date().toISOString(), engines: {} };
+	const out = { phase, startedAt: new Date().toISOString(), engines: {}, errors: {} };
 
 	for (const engine of ENGINES) {
+		try {
 		const shape = {};
 		{
 			const dir = freshDir(`tw-${engine}`);
@@ -1215,10 +1236,14 @@ async function phaseTwowriter() {
 			};
 		}
 		out.engines[engine] = shape;
+		} catch (err) {
+			out.errors[engine] = String(err?.stack ?? err).slice(0, 600);
+		}
 	}
-	out.engines[CLDMV].mechanism =
-		"owner lock is per-process and refcounted: two connections in one process open and contend at the SQLite VFS lock level; a second PROCESS fails at open";
-	out.engines[NS3].mechanism = "both handles stay open; the VFS arbitrates through its <path>.lock directory";
+	if (out.engines[CLDMV])
+		out.engines[CLDMV].mechanism =
+			"owner lock is per-process and refcounted: two connections in one process open and contend at the SQLite VFS lock level; a second PROCESS fails at open";
+	if (out.engines[NS3]) out.engines[NS3].mechanism = "both handles stay open; the VFS arbitrates through its <path>.lock directory";
 	return out;
 }
 
