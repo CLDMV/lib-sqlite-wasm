@@ -237,7 +237,7 @@ Reading goes the other way: INTEGER is a `number` when it fits in the safe range
 
 ### Kind-aware ordering
 
-For hosts that store JavaScript- or JSON-typed values, an opt-in helper orders a mixed column by kind — `null` first, then numbers, then text, then blobs. The order is deliberately SQLite's own storage-class order, with the one extension where SQLite has no opinion: a boolean ranks as its numeric value (`true` 1, `false` 0), the same conversion `json_extract` applies to a JSON `true`/`false` and the same one binding uses, so flags stored as JSON order with the numbers.
+For hosts that store JavaScript- or JSON-typed values, an opt-in helper orders a mixed column by kind — `null` first, then numbers, then text, then blobs. The order is deliberately SQLite's own storage-class order, with the one extension where SQLite has no opinion: a boolean ranks as its numeric value (`true` 1, `false` 0), the same conversion `json_extract` applies to a JSON `true`/`false` and the same one the binding uses, so flags stored as JSON order with the numbers.
 
 Nothing is registered and no default path changes until you register the rank function yourself:
 
@@ -253,6 +253,8 @@ db.fn.scalar("kind_rank", sqlite.kinds.rank, { deterministic: true });
 | `number`, `bigint`, boolean (`true` 1, `false` 0) | 1    |
 | `string` (a JSON string, object or array is text) | 2    |
 | `Uint8Array`                                      | 3    |
+
+The rank always matches what SQLite actually stored: on a direct JavaScript call `kinds.rank(NaN)` is 1, but through SQL SQLite binds `NaN` as NULL, so `kind_rank(?)` with `NaN` is 0.
 
 Anything else is a `TypeError`, as for every other value the library handles. The recipe orders kinds first and values inside each kind:
 
