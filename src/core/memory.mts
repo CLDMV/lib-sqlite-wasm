@@ -47,9 +47,13 @@ export class WasmMemory {
 		this.#allocator = allocator;
 	}
 
+	#bytes: Uint8Array<ArrayBuffer> | undefined;
+
 	/** A byte view over all of memory, valid until the next allocation. */
 	bytes(): Uint8Array<ArrayBuffer> {
-		return new Uint8Array(this.#memory.buffer);
+		// Growing the memory detaches its ArrayBuffer and replaces it, which the identity check catches.
+		if (this.#bytes?.buffer !== this.#memory.buffer) this.#bytes = new Uint8Array(this.#memory.buffer);
+		return this.#bytes;
 	}
 
 	/** A DataView over all of memory, valid until the next allocation. */
