@@ -104,19 +104,34 @@ function store(instance: SqliteInstance, sink: Sink, input: unknown): number {
 
 /** Binds `input` to parameter `index` (1-based) of `stmt`; returns SQLite's result code. */
 export function bindValue(instance: SqliteInstance, stmt: number, index: number, input: unknown): number {
-	const { exports } = instance;
-	return store(
-		instance,
-		{
-			null: () => exports.sqlite3_bind_null(stmt, index),
-			int64: (raw) => exports.sqlite3_bind_int64(stmt, index, raw),
-			double: (raw) => exports.sqlite3_bind_double(stmt, index, raw),
-			text: (pointer, bytes) => exports.sqlite3_bind_text(stmt, index, pointer, bytes, TRANSIENT),
-			blob: (pointer, bytes) => exports.sqlite3_bind_blob(stmt, index, pointer, bytes, TRANSIENT),
-			empty: () => exports.sqlite3_bind_zeroblob(stmt, index, 0)
-		},
-		input
-	);
+	const { exports, memory } = instance;
+	if (input === null || input === undefined) return exports.sqlite3_bind_null(stmt, index);
+	switch (typeof input) {
+		case "number":
+			return Number.isSafeInteger(input) ? exports.sqlite3_bind_int64(stmt, index, BigInt(input)) : exports.sqlite3_bind_double(stmt, index, input);
+		case "bigint":
+			return exports.sqlite3_bind_int64(stmt, index, int64(input));
+		case "boolean":
+			return exports.sqlite3_bind_int64(stmt, index, input ? 1n : 0n);
+		case "string": {
+			const text = memory.allocCString(input);
+			try {
+				return exports.sqlite3_bind_text(stmt, index, text.pointer, text.length, TRANSIENT);
+			} finally {
+				memory.free(text.pointer);
+			}
+		}
+	}
+	if (!(input instanceof Uint8Array)) throw unsupported(input);
+	// sqlite3_bind_blob / sqlite3_result_blob treat a NULL pointer as SQL NULL, so an empty blob takes the zeroblob path.
+	if (input.length === 0) return exports.sqlite3_bind_zeroblob(stmt, index, 0);
+	const pointer = memory.alloc(input.length);
+	try {
+		memory.bytes().set(input, pointer);
+		return exports.sqlite3_bind_blob(stmt, index, pointer, input.length, TRANSIENT);
+	} finally {
+		memory.free(pointer);
+	}
 }
 
 /** Sets `input` as the result of the user function call `context`. */
@@ -154,8 +169,27 @@ function isNamed(input: unknown): input is Record<string, unknown> {
  * the positional values in order. Every parameter must get a value and every positional value must be used.
  * Returns SQLite's result code from the first bind that failed, or SQLITE_OK.
  */
-export function bindAll(instance: SqliteInstance, stmt: number, parameters: readonly unknown[]): number {
+/** How `stmt` takes its parameters, in order: null for an anonymous parameter, else the named key. */
+export interface bindPlan {
+	readonly kinds: (string | null)[];
+}
+
+/**
+ * Builds the bind plan of `stmt` once: reading every parameter's name from wasm costs more than the bind itself,
+ * and a prepared statement's plan never changes, so its caller keeps the plan and passes it to every bind.
+ */
+export function bindPlanOf(instance: SqliteInstance, stmt: number): bindPlan {
 	const { exports, memory } = instance;
+	const kinds: (string | null)[] = [];
+	const count = exports.sqlite3_bind_parameter_count(stmt);
+	for (let index = 1; index <= count; index++) {
+		const name = memory.readCString(exports.sqlite3_bind_parameter_name(stmt, index));
+		kinds.push(name === null || name.startsWith("?") ? null : (name.slice(1) as string));
+	}
+	return { kinds };
+}
+
+export function bindAll(instance: SqliteInstance, stmt: number, parameters: readonly unknown[], plan?: bindPlan): number {
 	const positional: unknown[] = [];
 	let named: Record<string, unknown> | undefined;
 	for (const parameter of parameters) {
@@ -165,23 +199,23 @@ export function bindAll(instance: SqliteInstance, stmt: number, parameters: read
 			named = parameter;
 		} else positional.push(parameter);
 	}
-	const count = exports.sqlite3_bind_parameter_count(stmt);
+	const kinds = plan === undefined ? bindPlanOf(instance, stmt).kinds : plan.kinds;
 	let next = 0;
-	for (let index = 1; index <= count; index++) {
-		const name = memory.readCString(exports.sqlite3_bind_parameter_name(stmt, index));
+	let index = 1;
+	for (const key of kinds) {
 		let input: unknown;
-		if (name === null || name.startsWith("?")) {
-			if (next >= positional.length) throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${count} parameters)`);
+		if (key === null) {
+			if (next >= positional.length) throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${kinds.length} parameters)`);
 			input = positional[next++];
 		} else {
-			const key = name.slice(1);
 			if (!named || !Object.hasOwn(named, key)) throw new RangeError(`sqlite-wasm: missing named parameter "${key}"`);
 			input = named[key];
 		}
 		const rc = bindValue(instance, stmt, index, input);
 		if (rc !== SQLITE_OK) return rc;
+		index++;
 	}
-	if (next < positional.length) throw new RangeError(`sqlite-wasm: too many parameter values (the statement takes ${next})`);
+	if (next < positional.length) throw new RangeError(`sqlite-wasm: too many parameter values (the statement takes ${kinds.length})`);
 	return SQLITE_OK;
 }
 

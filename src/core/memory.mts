@@ -98,11 +98,13 @@ export class WasmMemory {
 
 	/** Copies `text` into newly allocated memory as a zero-terminated UTF-8 string. Free it with `free()`. */
 	allocCString(text: string): CString {
-		const encoded = encoder.encode(text);
-		const pointer = this.alloc(encoded.length + 1);
+		// Worst-case UTF-8 is three bytes per character (a surrogate pair encodes to four bytes for two); the buffer
+		// is sized for that and the exact length comes from the encode, so no intermediate array is allocated.
+		const size = text.length * 3 + 1;
+		const pointer = this.alloc(size);
 		const bytes = this.bytes();
-		bytes.set(encoded, pointer);
-		bytes[pointer + encoded.length] = 0;
-		return { pointer, length: encoded.length };
+		const { written } = encoder.encodeInto(text, bytes.subarray(pointer, pointer + size - 1));
+		bytes[pointer + written] = 0;
+		return { pointer, length: written };
 	}
 }
