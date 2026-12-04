@@ -128,6 +128,7 @@ const fresh = async (name) => {
 {
 	const main = await fresh("attach-main.db");
 	const other = await client.connect("/db-worker.mjs", "attach-other.db", { journal: "wal" });
+	other.execute(SCHEMA);
 	await other.close();
 	const insert = main.prepare(INSERT);
 	main.transaction(() => { for (let i = 0; i < 1000; i++) insert.run(...row(i)); });
