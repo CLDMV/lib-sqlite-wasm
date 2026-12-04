@@ -79,6 +79,7 @@ import {
 	SQLITE_ACCESS_READWRITE,
 	SQLITE_BUSY,
 	SQLITE_CANTOPEN,
+	SQLITE_FULL,
 	SQLITE_IOCAP_POWERSAFE_OVERWRITE,
 	SQLITE_IOERR_DELETE_NOENT,
 	SQLITE_IOERR_SHORT_READ,
@@ -644,7 +645,18 @@ export class driver implements VfsDriver {
 	write(fileId: number, data: Uint8Array, offset: number): number {
 		const { fd } = this.#handle(fileId);
 		let done = 0;
-		while (done < data.length) done += writeSync(fd, data, done, data.length - done, offset + done);
+		while (done < data.length) {
+			let written: number;
+			try {
+				written = writeSync(fd, data, done, data.length - done, offset + done);
+			} catch (error) {
+				// A write that fails because the disk is full is not an I/O error: SQLite's unix VFS maps it to
+				// SQLITE_FULL (os_unix.c: a write failing with ENOSPC is a full disk, everything else is IOERR_WRITE).
+				if ((error as NodeJS.ErrnoException).code === "ENOSPC") return SQLITE_FULL;
+				throw error;
+			}
+			done += written;
+		}
 		return SQLITE_OK;
 	}
 
