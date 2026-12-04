@@ -656,8 +656,8 @@ async function phasePilot() {
 	{
 		const dir = freshDir("geopoly");
 		const db = await sqlite.open(join(dir, "g.db"), { journal: "delete", sync: "full", lock: "temp" });
-		const CCW = '[["0,0"],["1,0"],["1,1"],["0,1"],["0,0"]]';
-		const CW = '[["0,0"],["0,1"],["1,1"],["1,0"],["0,0"]]';
+		const CCW = "[[0,0],[1,0],[1,1],[0,1],[0,0]]";
+		const CW = "[[0,0],[0,1],[1,1],[1,0],[0,0]]";
 		out.geopoly.areaCounterClockwise = db.prepare("select geopoly_area(?) as a").get(CCW)?.a;
 		out.geopoly.areaClockwise = db.prepare("select geopoly_area(?) as a").get(CW)?.a;
 		let valid;
