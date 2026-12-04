@@ -623,11 +623,17 @@ export class driver implements VfsDriver {
 	access(name: string, flags: number): boolean {
 		const path = resolve(name);
 		if (flags === SQLITE_ACCESS_EXISTS) {
-			// As in SQLite's unix VFS: an empty regular file counts as missing (a truncated journal is not hot).
+			// As in SQLite's unix VFS: an empty regular file counts as missing (a truncated journal is not hot), and
+			// any stat failure counts as missing too — a path inside a directory the process cannot traverse throws
+			// EACCES and a symlink loop ELOOP even with throwIfNoEntry, and both mean "not there", not an I/O error.
 			// throwIfNoEntry keeps the common miss (the journal is not there) off the exception path: this check
 			// runs for every write transaction, and a thrown-and-caught ENOENT costs more than the stat itself.
-			const stats = statSync(path, { throwIfNoEntry: false });
-			return stats !== undefined && (!stats.isFile() || stats.size > 0);
+			try {
+				const stats = statSync(path, { throwIfNoEntry: false });
+				return stats !== undefined && (!stats.isFile() || stats.size > 0);
+			} catch {
+				return false;
+			}
 		}
 		try {
 			accessSync(path, flags === SQLITE_ACCESS_READWRITE ? constants.R_OK | constants.W_OK : constants.R_OK);

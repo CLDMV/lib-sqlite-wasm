@@ -102,6 +102,19 @@ describe("values", () => {
 		db.close();
 	});
 
+	it("binds large text without permanently growing the wasm memory by the worst case", async () => {
+		const db = await memory();
+		const echo = db.prepare("select ? as v");
+		const text = "x".repeat(4 * 1024 * 1024);
+		const bytes = () => connection(db).runtime.instance.memory.view().buffer.byteLength;
+		const before = bytes();
+		expect(echo.get(text).v).toBe(text);
+		// wasm memory never shrinks: a bind must allocate about the text's own bytes, not the three-bytes-per-
+		// character worst case, or one large bind holds triple its size for the connection's lifetime.
+		expect(bytes() - before).toBeLessThan(2 * text.length + 65_536);
+		db.close();
+	});
+
 	it("reports a bind SQLite refuses", async () => {
 		const db = await memory();
 		const state = connection(db);

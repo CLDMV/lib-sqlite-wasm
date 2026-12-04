@@ -23,6 +23,9 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** Longest text allocCString sizes worst-case; longer text encodes first so a large bind cannot permanently grow wasm memory by the worst-case factor. */
+const CSTRING_WORST_CASE_MAX = 256;
+
 /** The allocator exports every module provides. */
 export interface Allocator {
 	malloc(size: number): number;
@@ -98,8 +101,19 @@ export class WasmMemory {
 
 	/** Copies `text` into newly allocated memory as a zero-terminated UTF-8 string. Free it with `free()`. */
 	allocCString(text: string): CString {
-		// Worst-case UTF-8 is three bytes per character (a surrogate pair encodes to four bytes for two); the buffer
-		// is sized for that and the exact length comes from the encode, so no intermediate array is allocated.
+		// Worst-case UTF-8 is three bytes per character (a surrogate pair encodes to four bytes for two). Short text
+		// sizes the buffer for that and takes the exact length from the encode, so no intermediate array is allocated
+		// and the permanent growth from one call is bounded by the threshold. Longer text encodes first and allocates
+		// exactly what it needs: wasm memory never shrinks, and a large bind sized for the worst case would hold
+		// three times its bytes forever.
+		if (text.length > CSTRING_WORST_CASE_MAX) {
+			const encoded = encoder.encode(text);
+			const pointer = this.alloc(encoded.length + 1);
+			const bytes = this.bytes();
+			bytes.set(encoded, pointer);
+			bytes[pointer + encoded.length] = 0;
+			return { pointer, length: encoded.length };
+		}
 		const size = text.length * 3 + 1;
 		const pointer = this.alloc(size);
 		const bytes = this.bytes();

@@ -108,7 +108,9 @@ export function bindValue(instance: SqliteInstance, stmt: number, index: number,
 	if (input === null || input === undefined) return exports.sqlite3_bind_null(stmt, index);
 	switch (typeof input) {
 		case "number":
-			return Number.isSafeInteger(input) ? exports.sqlite3_bind_int64(stmt, index, BigInt(input)) : exports.sqlite3_bind_double(stmt, index, input);
+			return Number.isSafeInteger(input)
+				? exports.sqlite3_bind_int64(stmt, index, BigInt(input))
+				: exports.sqlite3_bind_double(stmt, index, input);
 		case "bigint":
 			return exports.sqlite3_bind_int64(stmt, index, int64(input));
 		case "boolean":
@@ -163,12 +165,6 @@ function isNamed(input: unknown): input is Record<string, unknown> {
 	return prototype === Object.prototype || prototype === null;
 }
 
-/**
- * Binds `parameters` to every parameter of `stmt`. Arguments are positional values, arrays of positional values, or
- * one plain object of named values (keys without the `:`, `@` or `$` prefix). Anonymous parameters (`?`, `?NNN`) take
- * the positional values in order. Every parameter must get a value and every positional value must be used.
- * Returns SQLite's result code from the first bind that failed, or SQLITE_OK.
- */
 /** How `stmt` takes its parameters, in order: null for an anonymous parameter, else the named key. */
 export interface bindPlan {
 	readonly kinds: (string | null)[];
@@ -189,6 +185,12 @@ export function bindPlanOf(instance: SqliteInstance, stmt: number): bindPlan {
 	return { kinds };
 }
 
+/**
+ * Binds `parameters` to every parameter of `stmt`. Arguments are positional values, arrays of positional values, or
+ * one plain object of named values (keys without the `:`, `@` or `$` prefix). Anonymous parameters (`?`, `?NNN`) take
+ * the positional values in order. Every parameter must get a value and every positional value must be used.
+ * Returns SQLite's result code from the first bind that failed, or SQLITE_OK.
+ */
 export function bindAll(instance: SqliteInstance, stmt: number, parameters: readonly unknown[], plan?: bindPlan): number {
 	const positional: unknown[] = [];
 	let named: Record<string, unknown> | undefined;
@@ -205,7 +207,8 @@ export function bindAll(instance: SqliteInstance, stmt: number, parameters: read
 	for (const key of kinds) {
 		let input: unknown;
 		if (key === null) {
-			if (next >= positional.length) throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${kinds.length} parameters)`);
+			if (next >= positional.length)
+				throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${kinds.length} parameters)`);
 			input = positional[next++];
 		} else {
 			if (!named || !Object.hasOwn(named, key)) throw new RangeError(`sqlite-wasm: missing named parameter "${key}"`);
