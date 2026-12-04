@@ -276,7 +276,7 @@ In a browser worker, register the function in the host's `setup(db)` hook, where
 | Typed column, native (`ORDER BY v`)                                                               | 9.116       | 11.141   |
 | Typed column, kind-aware (`ORDER BY kind_rank(v), v`)                                             | 22.518      | 26.822   |
 
-The helper is meaningfully slower than native ordering on a large working set — about 2.4x here, roughly 2.7 µs per row for the wasm-boundary call — on both columns, while returning the same rows as the native extraction order. The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. If that per-row cost matters at your sizes, keep `ORDER BY value` on typed columns and reach for the helper where the kinds actually need it.
+The helper is meaningfully slower than native ordering on a large working set — about 2.4x here, roughly 2.7 µs per row for the wasm-boundary call — on both columns, while returning the same rows as the native extraction order. A second run on the same node reproduced the ratios (medians 7.341 / 8.022 / 19.751 / 7.462 / 18.400 ms). The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. If that per-row cost matters at your sizes, keep `ORDER BY value` on typed columns and reach for the helper where the kinds actually need it.
 
 ### Transactions
 
