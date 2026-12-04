@@ -131,7 +131,10 @@ export class statement {
 		this.#state = { pointer };
 		this.#bigint = bigint;
 		this.#names = columnNames(connection, pointer);
-		this.#columns = this.#names.map((name, i) => ({ name, table: memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$" }));
+		this.#columns = this.#names.map((name, i) => ({
+			name,
+			table: memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$"
+		}));
 		connection.statements.add(this.#state);
 		registry.register(this, { connection, state: this.#state }, this.#state);
 

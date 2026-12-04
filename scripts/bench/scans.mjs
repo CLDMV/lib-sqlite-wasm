@@ -62,7 +62,9 @@ const samples = {
 
 try {
 	const lib = await sqlite.open(join(directory, "lib.db"), { journal: "delete", sync: "off", lock: "temp" });
-	lib.execute(`create table t (id integer primary key, a text, b real, c integer); create table u (id integer primary key, t integer, d text)`);
+	lib.execute(
+		`create table t (id integer primary key, a text, b real, c integer); create table u (id integer primary key, t integer, d text)`
+	);
 	const seed = lib.prepare("insert into t values (?, ?, ?, ?)");
 	const seedU = lib.prepare("insert into u values (?, ?, ?)");
 	lib.transaction(() => {
@@ -81,7 +83,9 @@ try {
 	let shipped, shippedScan, shippedJoin, shippedBig;
 	if (Database !== undefined) {
 		shipped = new Database(join(directory, "shipped.db"));
-		shipped.exec(`PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF; create table t (id integer primary key, a text, b real, c integer); create table u (id integer primary key, t integer, d text)`);
+		shipped.exec(
+			`PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF; create table t (id integer primary key, a text, b real, c integer); create table u (id integer primary key, t integer, d text)`
+		);
 		const seed = shipped.prepare("insert into t values (?, ?, ?, ?)");
 		const seedU = shipped.prepare("insert into u values (?, ?, ?)");
 		shipped.exec("begin");
