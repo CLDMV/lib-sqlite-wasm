@@ -1365,6 +1365,7 @@ async function phaseExtras() {
 			}
 			const t1 = hr();
 			const truncate = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+			void truncate?.checkpointed;
 			db.close();
 			rmSync(dir, { recursive: true, force: true });
 			const sorted = perCheckpoint.map((p) => p.ms).sort((a, b) => a - b);
