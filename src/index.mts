@@ -7,14 +7,14 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-04T07:49:40-08:00 (1796399380)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Package entry: `sqlite.open()` and `sqlite.error`.
+ * @fileoverview Package entry: `sqlite.open()`, `sqlite.error` and the kind-aware ordering helper `sqlite.kinds.rank`.
  *
  * ```js
  * import sqlite from "@cldmv/sqlite-wasm";
@@ -26,6 +26,7 @@
  * also be loaded through the CommonJS wrapper (require(esm) cannot wait for top-level await).
  */
 import { error } from "./api/error.mts";
+import { kinds } from "./api/kind.mts";
 import { open } from "./api/open.mts";
 import { provide } from "./core/platform.mts";
 import { capabilities } from "./node.mts";
@@ -41,12 +42,14 @@ export interface sqlite {
 	readonly error: typeof error;
 	/** Alias of `error`. */
 	readonly err: typeof error;
+	/** The kind-aware ordering helpers (opt-in: register `kinds.rank` as a scalar function to use it in SQL). */
+	readonly kinds: typeof kinds;
 }
 
-const sqlite: sqlite = Object.freeze({ open, error, err: error });
+const sqlite: sqlite = Object.freeze({ open, error, err: error, kinds });
 
 export default sqlite;
-export { open, error, error as err };
+export { open, error, error as err, kinds };
 export type { database, pragma, info, checkpoint, mode } from "./api/database.mts";
 export type { statement, row, result, column } from "./api/statement.mts";
 export type { options, storage, journal, sync } from "./api/open.mts";
