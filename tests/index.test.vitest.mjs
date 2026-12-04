@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:17-08:00 (1795642217)
+ *	@Last modified time: 2026-12-04T07:56:15-08:00 (1796399775)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,12 +17,13 @@ import { describe, expect, it } from "vitest";
 import sqlite, { err, error, open } from "@cldmv/sqlite-wasm";
 
 describe("package entry", () => {
-	it("default-exports sqlite with open and error (alias err)", () => {
-		expect(Object.keys(sqlite).sort()).toEqual(["err", "error", "open"]);
+	it("default-exports sqlite with open, error (alias err) and kinds", () => {
+		expect(Object.keys(sqlite).sort()).toEqual(["err", "error", "kinds", "open"]);
 		expect(sqlite.open).toBe(open);
 		expect(sqlite.error).toBe(error);
 		expect(sqlite.err).toBe(sqlite.error);
 		expect(err).toBe(error);
+		expect(sqlite.kinds.rank(null)).toBe(0);
 		expect(Object.isFrozen(sqlite)).toBe(true);
 	});
 
