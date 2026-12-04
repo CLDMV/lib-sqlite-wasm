@@ -167,7 +167,7 @@ window.__turn = async (turn, turns) => {
 		for (;;) {
 			try {
 				db.execute("begin immediate");
-				insert.run(owner, id(base + turn + t), JSON.stringify({ tab, t }));
+				await insert.run(owner, id(base + turn + t), JSON.stringify({ tab, t }));
 				db.execute("commit");
 				break;
 			} catch (error) {
@@ -180,7 +180,7 @@ window.__turn = async (turn, turns) => {
 	}
 	return { ms: performance.now() - t0, retries };
 };
-window.__count = () => { try { return db.prepare("select count(*) as n from bench_records").get().n; } catch (error) { return { error: String(error && error.message ? error.message : error).slice(0, 200) }; } };
+window.__count = async () => { try { return (await db.prepare("select count(*) as n from bench_records").get()).n; } catch (error) { return { error: String(error && error.message ? error.message : error).slice(0, 200) }; } };
 window.__tabReady = true;
 </script></body></html>
 `;
