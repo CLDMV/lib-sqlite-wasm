@@ -217,15 +217,15 @@ All three engines arbitrate correctly and land every write; the alternation tota
 
 The pod can run the lib's real browser stack: Playwright's chromium-headless-shell installs over the pod's network allowance and the lib's own browser suite passes in-pod (4 files, 39 tests). The numbers below come from `scripts/bench/browser.mjs`, which serves the built dist over 127.0.0.1 http, drives the worker client the way an app would, and times every workload inside the page:
 
-- open+close cycle (100 fresh files, a worker handshake and an OPFS open each): **36.1 ms per cycle**
-- keyed reads, 2000 reads over a 1k-row set: **0.0315 ms per read**
-- batched writes, 10 transactions of 100 rows: **0.099 ms per row**
-- autocommit writes, 1000 single-row transactions: **1.0071 ms per row**
-- backup of a 1k-row database through the worker path (median of 5): **43.4 ms**
-- attach + cross-db copy of 1000 rows: **17.5 ms**, undefined rows landed
-- two-tab contention through the share path (2×50 alternating one-turn writes, 1 ms busy backoff): **tab A 17 ms, tab B 18 ms**, 0+0 retries, 100 rows landed
+- open+close cycle (100 fresh files, a worker handshake and an OPFS open each): **33.19 ms per cycle**
+- keyed reads, 2000 reads over a 1k-row set: **0.0217 ms per read**
+- batched writes, 10 transactions of 100 rows: **0.0534 ms per row**
+- autocommit writes, 1000 single-row transactions: **0.5088 ms per row**
+- backup of a 1k-row database through the worker path (median of 5): **29.2 ms**
+- attach + cross-db copy of 1000 rows: **22.3 ms**, 1000 rows landed
+- two-tab contention through the share path (2×50 alternating one-turn writes, 1 ms busy backoff): **tab A 15 ms, tab B 13 ms**, 0+0 retries, 100 rows landed
 
-The browser path's costs are the worker round-trip and OPFS's own sync semantics, so the numbers are not comparable to the Node table above — they are the lib's browser floor, recorded so a consumer can size the same workloads. A first bench run's numbers moved between the two complete runs (keyed reads 0.019 vs 0.031 ms, autocommit 0.44 vs 1.01 ms) — in-page timing on a shared node; the values quoted are the complete run's.
+The browser path's costs are the worker round-trip and OPFS's own sync semantics, so the numbers are not comparable to the Node table above — they are the lib's browser floor, recorded so a consumer can size the same workloads. The complete runs' numbers moved between runs (keyed reads 0.019–0.032 ms, autocommit writes 0.44–1.01 ms per row, backup 29–43 ms) — in-page timing on a shared node; the values quoted are the last complete run's, with the spread recorded here.
 
 ## How it compares
 
