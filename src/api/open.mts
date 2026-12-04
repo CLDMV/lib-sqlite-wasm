@@ -159,9 +159,6 @@ export async function claim(shared: Runtime, storage: StorageKind, options: Driv
 			() => {}
 		);
 	let unroute: () => void;
-	// A claim on real storage also decides where a main-database file SQLite opens on its own goes (VACUUM INTO's
-	// target): the router keeps one persistent driver for those.
-	if (storage !== "memory") shared.router.persist(driver, storage);
 	try {
 		// Keyed by storage kind: two connections to one file may each bring their own driver object of the same kind.
 		unroute = shared.router.register(name, driver, storage);
@@ -169,6 +166,10 @@ export async function claim(shared: Runtime, storage: StorageKind, options: Driv
 		await free();
 		throw new error((thrown as Error).message, SQLITE_CANTOPEN);
 	}
+	// A claim on real storage also decides where a main-database file SQLite opens on its own goes (VACUUM INTO's
+	// target): the router keeps one persistent driver for those. Only after the route registered, so a claim that
+	// failed to register does not leave its released driver behind as the persistent one.
+	if (storage !== "memory") shared.router.persist(driver, storage);
 	return {
 		name,
 		lock: driver.held?.(name) ?? "none",
