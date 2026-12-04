@@ -136,7 +136,7 @@ const fresh = async (name) => {
 	const t0 = performance.now();
 	await main.execute("insert into att.bench_records select * from main.bench_records");
 	results.attachCopy1000RowsMs = performance.now() - t0;
-	results.attachCopiedRows = main.prepare("select count(*) as n from att.bench_records").get().n;
+	results.attachCopiedRows = (await main.prepare("select count(*) as n from att.bench_records").get()).n;
 	await main.close();
 }
 
