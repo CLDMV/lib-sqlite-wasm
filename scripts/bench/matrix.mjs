@@ -865,8 +865,18 @@ async function phaseCompare() {
 							ms: round(s.ms, 3),
 							msPerOp: round(s.ms / s.ops, 5)
 						})),
-						[NS3]: data_.samples[NS3].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) })),
-						[NATIVE]: data_.samples[NATIVE].map((s) => ({ round: s.round, pos: s.position, ms: round(s.ms, 3), msPerOp: round(s.ms / s.ops, 5) }))
+						[NS3]: data_.samples[NS3].map((s) => ({
+							round: s.round,
+							pos: s.position,
+							ms: round(s.ms, 3),
+							msPerOp: round(s.ms / s.ops, 5)
+						})),
+						[NATIVE]: data_.samples[NATIVE].map((s) => ({
+							round: s.round,
+							pos: s.position,
+							ms: round(s.ms, 3),
+							msPerOp: round(s.ms / s.ops, 5)
+						}))
 					}
 				};
 			}
@@ -1243,7 +1253,11 @@ async function phaseExtras() {
 				results[engine].push({ round: r, available: true, ms: round(ms, 3), targetBytes: bytes });
 			}
 		}
-		out.backup = { note: "engines with a backup API copy a 20k-row database; absence is recorded per engine", rows: 20000, samples: results };
+		out.backup = {
+			note: "engines with a backup API copy a 20k-row database; absence is recorded per engine",
+			rows: 20000,
+			samples: results
+		};
 	} catch (err) {
 		out.errors.backup = String(err?.stack ?? err).slice(0, 600);
 	}
@@ -1289,7 +1303,12 @@ async function phaseExtras() {
 			h.close();
 			rmSync(dir, { recursive: true, force: true });
 		}
-		out.serialize = { note: "the lib and any engine with a serialize API serialize a 20k-row database; the other engines' API surface is probed per pod", rows: 20000, samples: results, otherEngines: apiProbe };
+		out.serialize = {
+			note: "the lib and any engine with a serialize API serialize a 20k-row database; the other engines' API surface is probed per pod",
+			rows: 20000,
+			samples: results,
+			otherEngines: apiProbe
+		};
 	} catch (err) {
 		out.errors.serialize = String(err?.stack ?? err).slice(0, 600);
 	}
