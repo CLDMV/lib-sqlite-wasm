@@ -269,17 +269,36 @@ On a column whose values already carry their own storage classes, `ORDER BY v` r
 
 In a browser worker, register the function in the host's `setup(db)` hook, where the other user-defined functions go.
 
-**Cost.** Every ordered comparison level calls the function once per row, per sort, across the wasm boundary. Measured with `node scripts/bench/ordering.mjs` — 5,000 mixed rows (null, numbers, booleans, text), one full sort per sample, 15 interleaved rounds with the leg order rotated every round (Node 26.13.1, linux-x64, AMD Ryzen Threadripper 9970X, pod limit 8 CPU / 16 GiB):
+**Three ways to run the recipe.** They return the same rows, and differ in what each row costs:
 
-| Leg                                                                                               | Median (ms) | p95 (ms) |
-| ------------------------------------------------------------------------------------------------- | ----------- | -------- |
-| JSON column, raw text order (`ORDER BY v` — no helper)                                            | 8.802       | 10.243   |
-| JSON column, native extraction order (`ORDER BY json_extract(v, '$')`)                            | 9.584       | 12.172   |
-| JSON column, kind-aware recipe (`ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')`) | 22.954      | 27.259   |
-| Typed column, native (`ORDER BY v`)                                                               | 9.116       | 11.141   |
-| Typed column, kind-aware (`ORDER BY kind_rank(v), v`)                                             | 22.518      | 26.822   |
+- `kind_rank(v)` with `kinds.rank` registered as shown above. When the registered function is `kinds.rank` itself, the call is answered from the stored value's storage class: the value is never read into JavaScript, so the cost is the wasm-to-JavaScript call and nothing else.
+- `kind_rank(v)` with your own function that calls `kinds.rank` (a wrapper, or any other callback). Every row's value is read into JavaScript first, which for text means decoding the string, and the result is converted back.
+- `sqlite.kinds.sql(expression)`, the same ranking as plain SQL (`(CASE typeof(expression) WHEN 'null' THEN 0 WHEN 'integer' THEN 1 WHEN 'real' THEN 1 WHEN 'text' THEN 2 ELSE 3 END)`). Nothing is registered and nothing crosses into JavaScript: `` `ORDER BY ${sqlite.kinds.sql("v")}, v` ``. The expression is put into the SQL as written, so pass a column or expression you wrote, never a value from outside.
 
-The helper is meaningfully slower than native ordering on a large working set — about 2.4x here, roughly 2.7 µs per row for the wasm-boundary call — on both columns, while returning the same rows as the native extraction order. A second run on the same node reproduced the ratios (medians 7.341 / 8.022 / 19.751 / 7.462 / 18.400 ms). The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. If that per-row cost matters at your sizes, keep `ORDER BY value` on typed columns and reach for the helper where the kinds actually need it.
+**Cost.** Measured with `node scripts/bench/ordering.mjs` — 5,000 mixed rows (null, numbers, booleans, text), one full sort per sample, 15 interleaved rounds with the leg order rotated every round (Node 26.13.1, linux-x64, AMD Ryzen Threadripper 9970X, pod limit 8 CPU / 16 GiB, idle):
+
+| Leg                                                                    | Median (ms) | p95 (ms) |
+| ---------------------------------------------------------------------- | ----------- | -------- |
+| JSON column, raw text order (`ORDER BY v`, no helper)                  | 1.276       | 1.506    |
+| JSON column, native extraction order (`ORDER BY json_extract(v, '$')`) | 1.972       | 3.126    |
+| JSON column, recipe with your own wrapper function                     | 8.256       | 10.042   |
+| JSON column, recipe with `kinds.rank` registered directly              | 2.891       | 3.264    |
+| JSON column, recipe with `kinds.sql()`                                 | 2.536       | 2.687    |
+| Typed column, native (`ORDER BY v`)                                    | 1.473       | 1.783    |
+| Typed column, recipe with your own wrapper function                    | 7.287       | 9.020    |
+| Typed column, recipe with `kinds.rank` registered directly             | 1.947       | 2.243    |
+| Typed column, recipe with `kinds.sql()`                                | 1.795       | 2.617    |
+
+A second run on the same node reproduced the ratios (typed column: native 1.497, wrapper 7.757, registered `kinds.rank` 2.047, `kinds.sql()` 1.840 ms). Against native ordering of the same rows, the wrapper costs about 5x on this dataset (the per-row JavaScript call plus reading and converting the value), the registered `kinds.rank` about 1.3x on a typed column and 1.5x on JSON, and `kinds.sql()` about 1.2x and 1.3x. The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. The absolute times here are from a faster machine than the first measurement (which put the wrapper at 2.4x native, 22.5 ms against 9.1 ms), so compare the ratios, not the milliseconds. Where the per-row cost matters, use `kinds.sql()`, or keep `ORDER BY value` on typed columns where SQLite already orders by storage class.
+
+**Indexes.** An index can carry the rank, so the sort reads the index instead of ranking every row:
+
+```sql
+CREATE INDEX events_kind ON events (kind_rank(v), v);       -- needs the function registered, and trusted_schema ON
+CREATE INDEX events_kind ON events ((CASE typeof(v) WHEN 'null' THEN 0 WHEN 'integer' THEN 1 WHEN 'real' THEN 1 WHEN 'text' THEN 2 ELSE 3 END), v);   -- the kinds.sql("v") text: works with trusted_schema OFF too
+```
+
+Ordering by the same expressions (`ORDER BY kind_rank(v), v`, or the `kinds.sql("v")` text followed by `, v`) then plans as a scan of that index with no temporary sort; the mixed-direction form (`..., v DESC`) still needs a temporary sort for its last term. An index on `kind_rank(v)` cannot be used once `PRAGMA trusted_schema = OFF` (SQLite's recommended setting for a database file you didn't write): the function isn't registered with `SQLITE_INNOCUOUS`, so creating the index, and writing to or reading from a table that already has it, fails with `unsafe use of kind_rank()`. The default here is `trusted_schema = ON`, where the index works. A database file with an index on `kind_rank` also can't be opened for writing by a connection that hasn't registered the function, so for a file other tools open, prefer the `kinds.sql()` form, which uses only built-in functions.
 
 ### NUL in TEXT
 
