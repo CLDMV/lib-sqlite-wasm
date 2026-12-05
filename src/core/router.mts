@@ -19,10 +19,17 @@
  * Every connection in the process shares one module instance (see src/api/runtime.mts), and an instance has exactly
  * one VFS. The router is that VFS's driver. A connection registers its database name with the driver that should
  * store it before calling sqlite3_open_v2(); SQLite's own files for that database (`<name>-journal`, `<name>-wal`,
- * `<name>-mj…` super-journals) are matched by prefix. Files SQLite opens without a name (temporary files) and names no
- * connection registered go to the fallback driver, which is the shared memory driver.
+ * `<name>-mj…` super-journals) are matched by prefix. Files SQLite opens without a name (temporary files) go to the
+ * fallback driver, which is the shared memory driver.
+ *
+ * SQLite can also open a main-database file no connection ever registered: `VACUUM INTO` opens its target through the
+ * VFS in the middle of the statement. That file belongs in real storage, so the API tells the router which persistent
+ * driver to hold such files with (`persist()`, called for every claim on real storage), and the route of an unclaimed
+ * main database lives exactly as long as the file itself does — its companion files then route by prefix, and the name
+ * is unclaimed again once SQLite closes the file.
  */
-import { SQLITE_OK } from "./constants.mts";
+import { error } from "../api/error.mts";
+import { SQLITE_CANTOPEN, SQLITE_OK, SQLITE_OPEN_MAIN_DB } from "./constants.mts";
 import type { VfsDriver } from "./vfs-imports.mts";
 
 /** A registered name, the key of the storage it belongs to, and how many registrations hold it. */
@@ -40,9 +47,22 @@ export class VfsRouter implements VfsDriver {
 	readonly #fallback: VfsDriver;
 	readonly #names = new Map<string, Entry>();
 	readonly #files = new Map<number, VfsDriver>();
+	/** The persistent driver (with the key its claims register under) that unclaimed main-database files go to. */
+	#persistent: { driver: VfsDriver; key: unknown } | undefined;
+	/** The routes this router created for unclaimed main-database files, by file id; undone when the file closes. */
+	readonly #unclaimed = new Map<number, () => void>();
 
 	constructor(fallback: VfsDriver) {
 		this.#fallback = fallback;
+	}
+
+	/**
+	 * Marks `driver` (registering its claims under `key`) as where a main-database file nobody claimed goes. The API
+	 * calls it for every claim on real storage: SQLite opens the target of `VACUUM INTO` through the VFS on its own,
+	 * and that file belongs where the databases live, not in the temporary-file fallback.
+	 */
+	persist(driver: VfsDriver, key: unknown): void {
+		this.#persistent = { driver, key };
 	}
 
 	/**
@@ -92,10 +112,33 @@ export class VfsRouter implements VfsDriver {
 		return this.#files.get(fileId) as VfsDriver;
 	}
 
+	/**
+	 * The driver that opens `name`, plus the route to undo when the file closes (for an unclaimed main database).
+	 * A name a claim registered wins; a main-database file SQLite opens on its own goes to the persistent driver and
+	 * is routed here for its lifetime, so its companion files route by prefix; everything else falls back.
+	 */
+	#dispatch(name: string, flags: number): { driver: VfsDriver; unroute?: () => void } {
+		const entry = this.#names.get(name);
+		if (entry) return { driver: entry.driver };
+		if (flags & SQLITE_OPEN_MAIN_DB) {
+			if (this.#persistent === undefined)
+				throw new error(
+					`no storage driver is registered to hold the database file "${name}" (a database opened with real storage registers its driver; without one there is nowhere to put the file)`,
+					SQLITE_CANTOPEN
+				);
+			const unroute = this.register(name, this.#persistent.driver, this.#persistent.key);
+			return { driver: this.#persistent.driver, unroute };
+		}
+		return { driver: this.route(name) };
+	}
+
 	open(name: string | null, fileId: number, flags: number): number {
-		const driver = name === null ? this.#fallback : this.route(name);
+		const { driver, unroute } = name === null ? { driver: this.#fallback } : this.#dispatch(name, flags);
 		const rc = driver.open(name, fileId, flags);
-		if (rc === SQLITE_OK) this.#files.set(fileId, driver);
+		if (rc === SQLITE_OK) {
+			this.#files.set(fileId, driver);
+			if (unroute !== undefined) this.#unclaimed.set(fileId, unroute);
+		} else unroute?.();
 		return rc;
 	}
 
@@ -146,6 +189,8 @@ export class VfsRouter implements VfsDriver {
 	close(fileId: number): number {
 		const driver = this.#file(fileId);
 		this.#files.delete(fileId);
+		this.#unclaimed.get(fileId)?.();
+		this.#unclaimed.delete(fileId);
 		return driver.close(fileId);
 	}
 
