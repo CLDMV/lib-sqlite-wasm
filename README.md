@@ -619,6 +619,10 @@ node --conditions=sqlite-wasm-dev app.mts
 
 Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
 
+### Running the full-filesystem test
+
+`tests/vfs/fs-enospc.test.vitest.mjs` fills a real tmpfs and checks that a refused commit is `SQLITE_FULL`, that the database is still consistent afterwards, and that it can be written again once space is freed. Mounting a tmpfs needs a user and mount namespace (`unshare -Urm`), so the test skips itself where those aren't available (most CI runners and containers that block `unshare`) and runs where they are. On a machine that allows unprivileged user namespaces, `npm test` runs it as it is. In a `k3s-test` pod, ask for the namespace: `k3s-test --userns -- 'npm ci && node tests/run-vitest.mjs tests/vfs/fs-enospc'`, or `--userns` on the full gate.
+
 [![CodeFactor]][codefactor_url] [![OpenSSF Scorecard]][ossf_scorecard_url] [![npms.io score]][npms_url] [![npm unpacked size]][npm_size_url] [![Repo size]][repo_size_url]
 
 ## License
