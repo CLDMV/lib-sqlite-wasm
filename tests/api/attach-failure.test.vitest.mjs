@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/sqlite-wasm
+ *	@Filename: tests/api/attach-failure.test.vitest.mjs
+ *	@Date: 2026-12-05T00:19:35-08:00 (1796458775)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-05T11:16:56-08:00 (1796498216)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview A failure after the ATTACH itself succeeded leaves nothing attached and no lock folder behind.
  * The failure is injected by making the engine refuse one chosen internal statement.
  */
