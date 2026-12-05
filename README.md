@@ -280,6 +280,24 @@ In a browser worker, register the function in the host's `setup(db)` hook, where
 
 The helper is meaningfully slower than native ordering on a large working set — about 2.4x here, roughly 2.7 µs per row for the wasm-boundary call — on both columns, while returning the same rows as the native extraction order. A second run on the same node reproduced the ratios (medians 7.341 / 8.022 / 19.751 / 7.462 / 18.400 ms). The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. If that per-row cost matters at your sizes, keep `ORDER BY value` on typed columns and reach for the helper where the kinds actually need it.
 
+### NUL in TEXT
+
+SQLite stores TEXT byte-length aware, so a string like `a\0b` is a legal, fully-preserved 3-byte value: native `node:sqlite` binds it, stores it, extracts it and matches on it exactly, and so does this library. Both engines agree on every case of the probe (`node scripts/bench/nul-text.mjs`, Node 26.13.1, linux-x64; engines `node:sqlite` built in, `node-sqlite3-wasm` 0.8.61 installed for the run):
+
+| Case                             | `@cldmv/sqlite-wasm` (this build) | `node:sqlite` (native) | `node-sqlite3-wasm` 0.8.61          |
+| -------------------------------- | --------------------------------- | ---------------------- | ----------------------------------- |
+| bind + select-back of `a\0b`     | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at bind  |
+| INSERT / SELECT round-trip       | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated          |
+| stored bytes via `hex()`         | `610062`                          | `610062`               | `61` — only the first byte stored   |
+| `json_extract` over `\u0000`     | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at NUL   |
+| `WHERE col = ?` with a NUL param | 1 row                             | 1 row                  | 1 row (see the next row)            |
+| `a\0b` vs `a\0c` stay distinct   | 1 row                             | 1 row                  | 2 rows — both bind as `a`, collide  |
+| keyed lookup, `TEXT PRIMARY KEY` | 4/4 hits                          | 4/4 hits               | throws — three keys collapse to `k` |
+| keyed lookup, indexed column     | 4/4 correct hits                  | 4/4 correct hits       | 2 wrong-row hits — keys collapsed   |
+| NUL composed in SQL (`char(0)`)  | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at read  |
+
+node-sqlite3-wasm moves strings through C strings, so it truncates at the first NUL on both the way in (bind) and the way out (column read); the library binds with explicit byte counts, like the native engine. Two consequences worth knowing when a host's keys can contain NULs: distinct values that differ only past the NUL compare equal and overwrite or collide (a `TEXT PRIMARY KEY` insert even throws), and an equality lookup returns whichever row happens to sort first — a silent wrong-row hit, not a miss. If you must use node-sqlite3-wasm, keep NUL-carrying values in BLOBs instead. `hex()` and `length()` report what is stored, so they show the truncation rather than hide it: on the library and native, `length()` on TEXT counts characters up to the first NUL (a correctly stored `a\0b` reads back 1) and `hex()` shows the full stored bytes (`610062`); on node-sqlite3-wasm both show only `61` — the first byte that survived the bind, which is exactly the truncation the table above records.
+
 ### Transactions
 
 ```js
