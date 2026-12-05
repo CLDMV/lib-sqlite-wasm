@@ -21,12 +21,16 @@
  *   - `json`  — a JSON/text column: every row holds one JSON scalar, the way hosts store JavaScript-typed values;
  *   - `typed` — a plain column where each value keeps its own storage class (booleans bound as 1 and 0).
  *
- * Five legs:
+ * Legs (every kind-aware leg is checked to return the same rows as its native leg):
  *   - `json text`          — `ORDER BY v` on the JSON column: what a raw text sort gives without the helper;
  *   - `json native`        — `ORDER BY json_extract(v, '$')`: native ordering of the extracted values;
- *   - `json kind-aware`    — `ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')`: the documented recipe;
+ *   - `json udf generic`   — `ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')` with `kind_rank` registered
+ *                            through a wrapper function, so every row goes through JavaScript (what the helper cost before
+ *                            registering `kinds.rank` itself got a fast path);
+ *   - `json udf`           — the same recipe with `kinds.rank` registered directly (the documented way);
+ *   - `json sql`           — the recipe as SQL: `ORDER BY ${kinds.sql("json_extract(v, '$')")}, json_extract(v, '$')`;
  *   - `typed native`       — `ORDER BY v` on the typed column, where SQLite already orders by storage class;
- *   - `typed kind-aware`   — `ORDER BY kind_rank(v), v` on the typed column: the helper against native.
+ *   - `typed udf generic`, `typed udf`, `typed sql` — the same three kind-aware forms on the typed column.
  *
  * The comparison is fair by construction:
  *   - one prepared statement per leg, one full sort per sample, the whole table every time;
@@ -97,20 +101,31 @@ try {
 	intoTyped.close();
 
 	db.fn.scalar("kind_rank", sqlite.kinds.rank, { deterministic: true });
+	// A wrapper is a different function, so it takes the general path: every row's value is read into JavaScript.
+	db.fn.scalar("kind_rank_generic", (value) => sqlite.kinds.rank(value), { deterministic: true });
+	const json = "json_extract(v, '$')";
 
 	const legs = {
 		"json text": db.prepare("select id from json order by v"),
 		"json native": db.prepare("select id from json order by json_extract(v, '$')"),
-		"json kind-aware": db.prepare("select id from json order by kind_rank(json_extract(v, '$')), json_extract(v, '$')"),
+		"json udf generic": db.prepare(`select id from json order by kind_rank_generic(${json}), ${json}`),
+		"json udf": db.prepare(`select id from json order by kind_rank(${json}), ${json}`),
+		"json sql": db.prepare(`select id from json order by ${sqlite.kinds.sql(json)}, ${json}`),
 		"typed native": db.prepare("select id from typed order by v"),
-		"typed kind-aware": db.prepare("select id from typed order by kind_rank(v), v")
+		"typed udf generic": db.prepare("select id from typed order by kind_rank_generic(v), v"),
+		"typed udf": db.prepare("select id from typed order by kind_rank(v), v"),
+		"typed sql": db.prepare(`select id from typed order by ${sqlite.kinds.sql("v")}, v`)
 	};
 
 	// The helper must not change the result: the recipe agrees with native extraction, on both columns.
 	const agree = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 	const checks = [
-		["json native", "json kind-aware"],
-		["typed native", "typed kind-aware"]
+		["json native", "json udf generic"],
+		["json native", "json udf"],
+		["json native", "json sql"],
+		["typed native", "typed udf generic"],
+		["typed native", "typed udf"],
+		["typed native", "typed sql"]
 	];
 	for (const [left, right] of checks) {
 		if (!agree(legs[left].raw.all(), legs[right].raw.all())) throw new Error(`the ${right} ordering diverged from ${left}`);
@@ -130,9 +145,9 @@ try {
 
 	console.log(`rows=${rows} rounds=${rounds} node=${process.version} platform=${process.platform}-${process.arch}`);
 	console.log(`cpu=${os.cpus()[0].model.trim()} cores=${os.cpus().length} memory=${Math.round(os.totalmem() / 2 ** 30)} GiB`);
-	console.log("leg                median     p95      samples (ms per full sort)");
+	console.log("leg                  median     p95      samples (ms per full sort)");
 	for (const name of names) {
-		const line = `${name.padEnd(18)} ${median(samples[name]).toFixed(3).padStart(7)} ${p95(samples[name]).toFixed(3).padStart(7)}   [${samples[name].map((value) => value.toFixed(2)).join(", ")}]`;
+		const line = `${name.padEnd(20)} ${median(samples[name]).toFixed(3).padStart(7)} ${p95(samples[name]).toFixed(3).padStart(7)}   [${samples[name].map((value) => value.toFixed(2)).join(", ")}]`;
 		console.log(line);
 	}
 	for (const leg of Object.values(legs)) leg.close();

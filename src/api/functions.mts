@@ -23,8 +23,9 @@
  * SQLite (sqlite3_result_error) so the statement stops, keeps the exception, and `step()` rethrows it.
  */
 import type { CallbackHandler } from "../core/callbacks.mts";
-import { SQLITE_OK } from "../core/constants.mts";
+import { SQLITE_NULL, SQLITE_OK } from "../core/constants.mts";
 import { type Connection, failure, handle } from "./connection.mts";
+import { kindOfType, kinds } from "./kind.mts";
 import { argumentValues, setResult, type value } from "./values.mts";
 
 /** sqlite3_create_function flags. */
@@ -112,6 +113,17 @@ export function functions(connection: Connection): fn {
 		checkName(name);
 		checkFunction(callback, "the callback");
 		const bigint = settings.bigint ?? connection.bigint;
+		// kinds.rank answers from the argument's storage class: no value is read into JavaScript and no result is
+		// converted, which is most of what a call costs. It gives the ranks kinds.rank gives for the same stored value.
+		if ((callback as unknown) === kinds.rank) {
+			register(name, settings.variadic ? -1 : callback.length, flagsOf(settings), SCALAR, {
+				call(context, argc, argv) {
+					const type = argc === 0 ? SQLITE_NULL : exports.sqlite3_value_type(memory.view().getUint32(argv, true));
+					exports.sqlite3_result_int64(context, kindOfType(type));
+				}
+			});
+			return;
+		}
 		register(name, settings.variadic ? -1 : callback.length, flagsOf(settings), SCALAR, {
 			call(context, argc, argv) {
 				try {
