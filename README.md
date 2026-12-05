@@ -17,17 +17,18 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.2.3 (November 2026)
+### Latest: v0.3.0 (December 2026)
 
-- **CI cancels superseded runs on `next` and `hotfixes`** — a newer push now replaces the older run instead of every run finishing. CI only; no runtime code changed.
-- [View full v0.2.3 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md)
+- **File storage is correct under failure, and the engine is much faster** — `VACUUM INTO`, `db.attach()` and `db.backup()` now write their targets through real storage instead of a silent in-memory no-op, a full disk reports `SQLITE_FULL` like native SQLite, and directory fsyncs only fire when SQLite asks. Keyed reads run ~8x faster than node-sqlite3-wasm, range scans 1.6–2.9x, joins 1.7x, batched transactions at parity, and the `synchronous=OFF` path ~2x at autocommit — the full three-engine matrix (including native `node:sqlite`) is on the new [benchmarks page](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/BENCHMARKS.md).
+- **Opt-in `sqlite.kinds.rank` ordering helper** — orders a mixed column by kind in SQLite's own storage-class order (null, numbers, text, blobs), registered with one `db.fn.scalar()` call; nothing changes until you register it.
+- [View full v0.3.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md)
 
 ### Recent Releases
 
+- **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 - **v0.2.2** (November 2026) — CI builds and tests on macOS, on Apple Silicon and Intel; no runtime code changes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.2.md))
 - **v0.2.1** (November 2026) — `dist/` is one minified file per source module instead of hashed chunks; same API ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.1.md))
 - **v0.2.0** (November 2026) — `bytes()` blob column for Drizzle that needs no `Buffer`, plus a design document ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.0.md))
-- **v0.1.0** (November 2026) — First release: SQLite 3.54.1 in WebAssembly for Node.js and browsers, with OPFS, multi-tab sharing and a Drizzle driver ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.1.0.md))
 
 ## Contents
 
