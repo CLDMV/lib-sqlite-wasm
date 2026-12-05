@@ -589,7 +589,7 @@ async function phasePilot() {
 		const mem = await sqlite.open(":memory:");
 		mem.execute("create table t (x); insert into t values (9)");
 		const target = join(dir, "backup.db");
-		await mem.backup(target);
+		await mem.backup(target, { storage: "fs" });
 		const size = existsSync(target) ? statSync(target).size : 0;
 		out.buildVerification.memoryBackup = { wroteFile: size > 0, bytes: size };
 		mem.close();
