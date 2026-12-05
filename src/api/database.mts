@@ -20,7 +20,7 @@ import { SQLITE_DONE, SQLITE_ERROR, SQLITE_NOMEM } from "../core/constants.mts";
 import { type Connection, execute, failure, handle, inTransaction, prepareOne, query } from "./connection.mts";
 import { error } from "./error.mts";
 import { type fn, functions } from "./functions.mts";
-import { claim, connect, LOCK_TABLE, settings, type storage } from "./open.mts";
+import { claim, connect, LOCK_TABLE, settings, targetStorage, type storage } from "./open.mts";
 import { statement } from "./statement.mts";
 import { transaction } from "./transaction.mts";
 import type { value } from "./values.mts";
@@ -174,13 +174,17 @@ export class database {
 	/** Alias of `transaction`. */
 	declare tx: database["transaction"];
 
-	/** Attaches another database file as `schema`. Uses this database's storage unless `options.storage` says otherwise. */
+	/**
+	 * Attaches another database file as `schema`. The target uses this database's storage unless `options.storage`
+	 * says otherwise — except from a memory connection, whose target is a file wherever the environment keeps files
+	 * (`storage: "auto"`); attaching an in-memory database takes an explicit `storage: "memory"`.
+	 */
 	async attach(path: string, schema: string, options: { storage?: storage } = {}): Promise<void> {
 		const connection = this.#connection;
 		handle(connection);
 		text(path, "the path");
 		text(schema, "the schema");
-		const resolved = settings(path, { storage: options.storage ?? connection.storage });
+		const resolved = settings(path, { storage: targetStorage(connection.storage, options.storage) });
 		const { name, release } = await claim(connection.runtime, resolved.storage, {
 			...connection.extra,
 			path,
@@ -211,7 +215,8 @@ export class database {
 
 	/**
 	 * Copies the database (or the attached `options.schema`) into the file `target` with SQLite's backup API, replacing
-	 * whatever the file held. The target uses this database's storage unless `options.storage` says otherwise.
+	 * whatever the file held. The target uses this database's storage unless `options.storage` says otherwise — from a
+	 * memory connection the copy is another in-memory database, and a file target takes an explicit `storage`.
 	 */
 	async backup(target: string, options: { storage?: storage; schema?: string } = {}): Promise<void> {
 		const connection = this.#connection;
@@ -219,7 +224,13 @@ export class database {
 		const schema = text(options.schema ?? "main", "the schema");
 		const destination = await connect(
 			target,
-			settings(target, { storage: options.storage ?? connection.storage, timeout: connection.timeout, lock: folder(connection.requested) }),
+			settings(target, {
+				// A backup's target follows the connection, so from memory the copy is in memory unless the caller asks
+				// for files — unlike attach, whose file target is what a caller from memory almost always means.
+				storage: options.storage ?? connection.storage,
+				timeout: connection.timeout,
+				lock: folder(connection.requested)
+			}),
 			connection.extra
 		);
 		const { exports, memory } = connection.runtime.instance;

@@ -103,6 +103,16 @@ export function resolveStorage(path: string, storage: storage): StorageKind {
 	return storage === "auto" ? detect() : storage;
 }
 
+/**
+ * The storage an attach or backup target gets when the caller doesn't ask for one: the connection's own, except that a
+ * memory connection has no file behind it, so its target goes where the environment keeps files (`storage: "auto"`,
+ * resolved at the target) instead of silently creating an in-memory database under the name. An in-memory database is
+ * attached or written with an explicit `storage: "memory"`.
+ */
+export function targetStorage(own: StorageKind, requested: storage | undefined): storage {
+	return requested ?? (own === "memory" ? "auto" : own);
+}
+
 /** Validates `options` and fills in the defaults. */
 export function settings(path: unknown, options: unknown): Settings {
 	if (typeof path !== "string") throw new TypeError("sqlite-wasm: the path must be a string");

@@ -33,6 +33,7 @@
  */
 import { error } from "../api/error.mts";
 import { codeName } from "../core/codes.mts";
+import type { storage } from "../api/open.mts";
 
 /** A bound parameter value. */
 export type value = null | number | bigint | string | Uint8Array | boolean;
@@ -65,9 +66,9 @@ export type call =
 	| { op: "execute"; sql: string }
 	| { op: "statement"; sql: string; params: parameters; shape: shape; first: boolean }
 	| { op: "columns"; sql: string }
-	| { op: "attach"; path: string; schema: string }
+	| { op: "attach"; path: string; schema: string; storage?: storage }
 	| { op: "detach"; schema: string }
-	| { op: "backup"; target: string; schema?: string }
+	| { op: "backup"; target: string; schema?: string; storage?: storage }
 	| { op: "serialize"; schema?: string }
 	| { op: "begin"; mode: string }
 	| { op: "commit" }
