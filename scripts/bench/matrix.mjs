@@ -404,7 +404,7 @@ async function runJoin(handle, sql, scale) {
 }
 
 async function sampleJoin2(engine, scale) {
-	const handle = await populateJoinTables(engine, scale);
+	const handle = await populateJoinTables(engine);
 	const ms = await runJoin(handle, JOIN2_SQL, scale);
 	handle.close();
 	rmSync(handle.dir, { recursive: true, force: true });
@@ -412,7 +412,7 @@ async function sampleJoin2(engine, scale) {
 }
 
 async function sampleJoin3(engine, scale) {
-	const handle = await populateJoinTables(engine, scale);
+	const handle = await populateJoinTables(engine);
 	const ms = await runJoin(handle, JOIN3_SQL, scale);
 	handle.close();
 	rmSync(handle.dir, { recursive: true, force: true });
