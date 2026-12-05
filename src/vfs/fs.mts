@@ -348,23 +348,29 @@ function ticks(): string | undefined {
 	return processTicks ?? undefined;
 }
 
+/** Whether this process holds the lock `record` describes, under any key (one database can be reached through several paths). */
+function holds(record: owner): boolean {
+	for (const entry of owners.values()) if (same(entry.record, record)) return true;
+	return false;
+}
+
 /**
  * Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live.
- * On this host a record that names this very process and was written by another process, or by another run of this
- * module instance, is stale: the owner crashed and this process (often pid 1 in a container) took its pid. Worker
- * threads share the pid, so a record with another instance id from this same process is live. Records without the
- * newer fields are judged by the pid alone.
+ * On this host a record that names this very process is stale only when this process doesn't hold it and it was written
+ * by another run: the owner crashed and this process (often pid 1 in a container) took its pid. A record this module
+ * instance wrote and still holds, under whatever path, is live. Worker threads share the pid, so a record with another
+ * instance id is told apart by the process start time, which needs `/proc`; where it can't be read, the record stays
+ * live. Records without the newer fields are judged by the pid alone.
  */
 function alive(record: owner): boolean {
 	if (record.hostname !== host()) return true;
 	if (record.pid === process.pid) {
 		if (record.instance === undefined) return true;
-		// Written by this module instance, yet this instance doesn't hold it (a held lock never reaches here).
-		if (record.instance === instance) return false;
+		if (record.instance === instance) return holds(record);
 		const mine = ticks();
-		if (record.ticks !== undefined && mine !== undefined) return record.ticks === mine;
-		if (record.since !== undefined) return Math.abs(record.since - since()) <= SINCE_TOLERANCE;
-		return true;
+		if (record.ticks === undefined || mine === undefined) return true;
+		if (record.ticks !== mine) return false;
+		return record.since === undefined || Math.abs(record.since - since()) <= SINCE_TOLERANCE;
 	}
 	try {
 		process.kill(record.pid, 0);

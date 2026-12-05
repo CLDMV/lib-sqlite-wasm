@@ -2,7 +2,7 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/vfs/fs-stale.test.vitest.mjs
- *	@Date: 2026-11-25T01:49:24-08:00 (1795600164)
+ *	@Date: 2026-12-04T22:25:40-08:00 (1796451940)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
@@ -14,7 +14,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -50,14 +50,29 @@ describe("owner lock: a lock naming this process's own pid", () => {
 		expect(existsSync(`${path}.lock`)).toBe(false);
 	});
 
-	it("is taken over by start time where the process start can't be read from /proc", () => {
+	it("stays live where the process start can't be read from /proc, even when its recorded start time is old", () => {
 		const dir = scratch();
 		const path = join(dir, "db");
 		plantLock(`${path}.lock`, { pid: process.pid, hostname: hostname(), instance: "0123456789abcdef", since: Date.now() - 3_600_000 });
-		const driver = create({ timeout: 0 });
-		const a = id();
-		expect(driver.open(path, a, READWRITE_CREATE_MAIN)).toBe(OK);
-		driver.close(a);
+		expect(create({ timeout: 0 }).open(path, id(), READWRITE_CREATE_MAIN)).toBe(BUSY);
+	});
+
+	it("stays busy when the same database is opened a second time through a symlinked folder", () => {
+		const dir = scratch();
+		const link = `${dir}-link`;
+		symlinkSync(dir, link);
+		try {
+			const first = create({ timeout: 0 });
+			const a = id();
+			expect(first.open(join(dir, "db"), a, READWRITE_CREATE_MAIN)).toBe(OK);
+			// Another path to the same lock directory: the lock is still held by this process, so it is not stale.
+			expect(create({ timeout: 0 }).open(join(link, "db"), id(), READWRITE_CREATE_MAIN)).toBe(BUSY);
+			expect(ownerOf(join(dir, "db")).pid).toBe(process.pid);
+			first.close(a);
+			expect(existsSync(`${join(dir, "db")}.lock`)).toBe(false);
+		} finally {
+			rmSync(link, { force: true });
+		}
 	});
 
 	it("is judged by the pid alone when the record has no instance id", () => {
