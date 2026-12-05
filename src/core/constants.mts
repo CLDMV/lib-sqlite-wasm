@@ -27,6 +27,7 @@ export const SQLITE_CANTOPEN = 14;
 export const SQLITE_MISUSE = 21;
 export const SQLITE_ROW = 100;
 export const SQLITE_DONE = 101;
+export const SQLITE_FULL = 13;
 export const SQLITE_IOERR = 10;
 export const SQLITE_IOERR_READ = SQLITE_IOERR | (1 << 8);
 export const SQLITE_IOERR_SHORT_READ = SQLITE_IOERR | (2 << 8);
