@@ -304,16 +304,23 @@ async function check(connection: Connection): Promise<void> {
 	const { host, alive } = await processes();
 	// Locking first, as in configure(): a file in WAL mode only opens in exclusive mode.
 	execute(connection, "PRAGMA locking_mode = EXCLUSIVE");
-	const others = (): { pid: number; host: string }[] => {
+	const others = (): { pid: number; host: string; started: string }[] => {
 		if (query(connection, "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", [LOCK_TABLE]).length === 0) return [];
-		const rows = query(connection, `SELECT pid, host FROM ${LOCK_TABLE}`) as { pid: number; host: string }[];
+		const rows = query(connection, `SELECT pid, host, started FROM ${LOCK_TABLE}`) as { pid: number; host: string; started: string }[];
 		return rows.filter((each) => each.host === host && each.pid !== process.pid && alive(each.pid));
 	};
 	const deadline = Date.now() + (connection.wait ?? connection.timeout);
 	for (let live = others(); live.length > 0; live = others()) {
 		if (Date.now() >= deadline) {
-			const [first] = live as [{ pid: number; host: string }];
-			throw new error(`database "${connection.path}" is open in process ${first.pid} on ${first.host} (lock "db")`, SQLITE_BUSY);
+			const [first] = live as [{ pid: number; host: string; started: string }];
+			throw new error(
+				`database "${connection.path}" is open in process ${first.pid} on ${first.host} (lock "db")`,
+				SQLITE_BUSY,
+				undefined,
+				{
+					owner: { pid: first.pid, hostname: first.host, started: first.started }
+				}
+			);
 		}
 		await new Promise((resolve) => setTimeout(resolve, LOCK_POLL));
 	}

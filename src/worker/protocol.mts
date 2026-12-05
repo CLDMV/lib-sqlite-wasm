@@ -96,6 +96,8 @@ export interface failure {
 	code?: string;
 	number?: number;
 	sql?: string;
+	owner?: error["owner"];
+	folder?: string;
 }
 
 /** The result of one call. */
@@ -135,12 +137,20 @@ export function serialize(thrown: unknown, sql?: string): failure {
 	const statement = typeof fields.sql === "string" ? fields.sql : sql;
 	const wire: failure = { name: "sqlite.error", message: thrown.message, code: codeName(fields.number), number: fields.number };
 	if (statement !== undefined) wire.sql = statement;
+	const { owner, folder } = fields as { owner?: unknown; folder?: unknown };
+	if (owner !== undefined && owner !== null) wire.owner = owner as failure["owner"];
+	if (typeof folder === "string") wire.folder = folder;
 	return wire;
 }
 
 /** Turns a received failure back into an Error: `sqlite.error` for SQLite errors, a plain Error (with its name) otherwise. */
 export function revive(data: failure): Error {
-	if (data.number !== undefined) return new error(data.message, data.number, data.sql);
+	if (data.number !== undefined) {
+		const details: { owner?: NonNullable<failure["owner"]>; folder?: string } = {};
+		if (data.owner !== undefined) details.owner = data.owner;
+		if (data.folder !== undefined) details.folder = data.folder;
+		return new error(data.message, data.number, data.sql, details);
+	}
 	const plain = new Error(data.message);
 	plain.name = data.name;
 	return plain;
