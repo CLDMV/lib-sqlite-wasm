@@ -16,11 +16,11 @@
 /**
  * @fileoverview `database`: an open connection. Create one with `sqlite.open()`.
  */
-import { SQLITE_DONE, SQLITE_ERROR, SQLITE_NOMEM } from "../core/constants.mts";
+import { SQLITE_CANTOPEN, SQLITE_DONE, SQLITE_ERROR, SQLITE_NOMEM } from "../core/constants.mts";
 import { type Connection, execute, failure, handle, inTransaction, prepareOne, query } from "./connection.mts";
 import { error } from "./error.mts";
 import { type fn, functions } from "./functions.mts";
-import { claim, connect, LOCK_TABLE, settings, type storage } from "./open.mts";
+import { claim, connect, LOCK_TABLE, settings, targetStorage, type storage } from "./open.mts";
 import { statement } from "./statement.mts";
 import { transaction } from "./transaction.mts";
 import type { value } from "./values.mts";
@@ -112,6 +112,36 @@ function text(input: unknown, what: string): string {
 	return input;
 }
 
+/**
+ * ATTACH with exclusive locking, for a WAL target a normal-mode connection can't open. Only an unqualified
+ * `PRAGMA locking_mode` sets the mode a later ATTACH starts with, and it also changes every schema already attached, so
+ * their modes are read first and put back after; a WAL target keeps its heap-memory WAL index and stays exclusive. One
+ * read on each of those schemas then drops any lock the switch left behind (`settle` does the same for the new schema).
+ */
+function attachExclusive(connection: Connection, name: string, schema: string, attached: () => void): void {
+	const before = query(connection, "SELECT name FROM pragma_database_list").map((row) => {
+		const own = identifier((row as { name: string }).name);
+		return { own, mode: (query(connection, `PRAGMA ${own}.locking_mode`)[0] as { locking_mode: string }).locking_mode };
+	});
+	try {
+		query(connection, "PRAGMA locking_mode = EXCLUSIVE");
+		query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+		attached();
+	} finally {
+		query(connection, "PRAGMA locking_mode = NORMAL");
+		for (const { own, mode } of before) query(connection, `PRAGMA ${own}.locking_mode = ${mode}`);
+		for (const { own } of before) query(connection, `SELECT 1 FROM ${own}.sqlite_schema LIMIT 1`);
+	}
+}
+
+/** The new schema after an exclusive ATTACH: a WAL database stays exclusive, any other goes back to normal; one read drops stray locks. */
+function settle(connection: Connection, schema: string): void {
+	const own = identifier(schema);
+	const { journal_mode: mode } = query(connection, `PRAGMA ${own}.journal_mode`)[0] as { journal_mode: string };
+	if (mode !== "wal") query(connection, `PRAGMA ${own}.locking_mode = NORMAL`);
+	query(connection, `SELECT 1 FROM ${own}.sqlite_schema LIMIT 1`);
+}
+
 /** An open database connection. */
 export class database {
 	readonly #connection: Connection;
@@ -174,30 +204,64 @@ export class database {
 	/** Alias of `transaction`. */
 	declare tx: database["transaction"];
 
-	/** Attaches another database file as `schema`. Uses this database's storage unless `options.storage` says otherwise. */
+	/**
+	 * Attaches another database file as `schema`. The target uses this database's storage unless `options.storage`
+	 * says otherwise — except from a memory connection, whose target is a file wherever the environment keeps files
+	 * (`storage: "auto"`); attaching an in-memory database takes an explicit `storage: "memory"`.
+	 */
 	async attach(path: string, schema: string, options: { storage?: storage } = {}): Promise<void> {
 		const connection = this.#connection;
 		handle(connection);
 		text(path, "the path");
 		text(schema, "the schema");
-		const resolved = settings(path, { storage: options.storage ?? connection.storage });
+		const resolved = settings(path, { storage: targetStorage(connection.storage, options.storage) });
 		const { name, release } = await claim(connection.runtime, resolved.storage, {
 			...connection.extra,
 			path,
 			readonly: connection.readonly,
 			create: connection.create,
 			timeout: connection.timeout,
+			...(connection.wait === undefined ? {} : { wait: connection.wait }),
 			lock: folder(connection.requested)
 		});
+		let switched = false;
+		let attached = false;
+		let routed = false;
 		try {
 			handle(connection);
-			query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+			try {
+				query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+				attached = true;
+			} catch (thrown) {
+				// A target that is already in WAL mode only opens in exclusive locking mode: there is no shared memory for
+				// its WAL index (see open.mts). A connection that isn't in WAL mode itself (":memory:", a rollback
+				// journal) runs in normal mode, so that ATTACH fails with SQLITE_CANTOPEN; any other failure is the caller's.
+				if (!(thrown instanceof error) || (thrown.number & 0xff) !== SQLITE_CANTOPEN) throw thrown;
+				switched = true;
+				attachExclusive(connection, name, schema, () => {
+					attached = true;
+				});
+			}
+			connection.routes.set(schema, release);
+			routed = true;
+			if (!connection.readonly) query(connection, `PRAGMA ${identifier(schema)}.journal_mode = ${connection.journal}`);
+			if (switched) settle(connection, schema);
 		} catch (thrown) {
+			// Anything that fails once the ATTACH has succeeded undoes it, so attach() either completes or leaves nothing
+			// attached: detach the schema (best effort: the connection may be closed, or the engine may refuse), drop the
+			// route, then release the claim. A failure of the ATTACH itself leaves the schema name alone: it may belong to
+			// an earlier attachment.
+			if (attached) {
+				try {
+					query(connection, "DETACH DATABASE ?", [schema]);
+				} catch {
+					// Reachable when the connection closed meanwhile or the engine refuses to detach; nothing more can be undone.
+				}
+			}
+			if (routed) connection.routes.delete(schema);
 			await release();
 			throw thrown;
 		}
-		connection.routes.set(schema, release);
-		if (!connection.readonly) query(connection, `PRAGMA ${identifier(schema)}.journal_mode = ${connection.journal}`);
 	}
 
 	/** Detaches the database attached as `schema`. */
@@ -211,7 +275,8 @@ export class database {
 
 	/**
 	 * Copies the database (or the attached `options.schema`) into the file `target` with SQLite's backup API, replacing
-	 * whatever the file held. The target uses this database's storage unless `options.storage` says otherwise.
+	 * whatever the file held. The target uses this database's storage unless `options.storage` says otherwise — from a
+	 * memory connection the copy is another in-memory database, and a file target takes an explicit `storage`.
 	 */
 	async backup(target: string, options: { storage?: storage; schema?: string } = {}): Promise<void> {
 		const connection = this.#connection;
@@ -219,7 +284,14 @@ export class database {
 		const schema = text(options.schema ?? "main", "the schema");
 		const destination = await connect(
 			target,
-			settings(target, { storage: options.storage ?? connection.storage, timeout: connection.timeout, lock: folder(connection.requested) }),
+			settings(target, {
+				// A backup's target follows the connection, so from memory the copy is in memory unless the caller asks
+				// for files — unlike attach, whose file target is what a caller from memory almost always means.
+				storage: options.storage ?? connection.storage,
+				timeout: connection.timeout,
+				...(connection.wait === undefined ? {} : { wait: connection.wait }),
+				lock: folder(connection.requested)
+			}),
 			connection.extra
 		);
 		const { exports, memory } = connection.runtime.instance;
@@ -240,6 +312,50 @@ export class database {
 			}
 		} finally {
 			new database(destination).close();
+		}
+	}
+
+	/**
+	 * Writes a compacted copy of the database (or the attached `options.schema`) into the new file `target`: `VACUUM
+	 * INTO`, with the target claimed first. Where files need preparing before SQLite touches them (OPFS), a bare `VACUUM
+	 * INTO` statement fails with `SQLITE_CANTOPEN` because nothing runs between the statement and its internal attach;
+	 * this method prepares the target, runs the statement and gives the file back. The target follows the same storage
+	 * rule as `attach()`: this database's storage unless `options.storage` says otherwise, and files (`"auto"`) from a
+	 * memory connection. Like `VACUUM INTO`, it fails when `target` already holds data.
+	 */
+	async vacuum(target: string, options: { storage?: storage; schema?: string } = {}): Promise<void> {
+		const connection = this.#connection;
+		handle(connection);
+		const path = text(target, "the target");
+		const schema = text(options.schema ?? "main", "the schema");
+		const resolved = settings(path, { storage: targetStorage(connection.storage, options.storage) });
+		const { name, release } = await claim(connection.runtime, resolved.storage, {
+			...connection.extra,
+			path,
+			readonly: false,
+			create: true,
+			timeout: connection.timeout,
+			...(connection.wait === undefined ? {} : { wait: connection.wait }),
+			lock: folder(connection.requested)
+		});
+		let copied = false;
+		try {
+			handle(connection);
+			const locked = query(connection, `SELECT 1 FROM ${identifier(schema)}.sqlite_schema WHERE type = 'table' AND name = ?`, [LOCK_TABLE]);
+			query(connection, `VACUUM ${identifier(schema)} INTO ?`, [name]);
+			copied = true;
+			// The copy carries the source's "db" lock rows, which name this process; the copy isn't held by anyone.
+			if (locked.length > 0) {
+				query(connection, "ATTACH DATABASE ? AS _cldmv_vacuum", [name]);
+				try {
+					query(connection, `DELETE FROM _cldmv_vacuum.${LOCK_TABLE}`);
+				} finally {
+					query(connection, "DETACH DATABASE _cldmv_vacuum");
+				}
+			}
+		} finally {
+			// A statement that failed leaves the empty file the claim made (or found); drop it.
+			await release(!copied);
 		}
 	}
 

@@ -16,12 +16,18 @@
 /**
  * @fileoverview The Node-only capabilities the shared code needs (see core/platform.mts). The Node entry passes them to
  * `provide()`; the browser entries never import this module, so no `node:` module is in their graph. The `node:`
- * modules are imported when first used.
+ * modules are imported when first used, except `node:crypto`, which random bytes need synchronously.
  *
  * It is an export rather than a side effect on import: the package declares `"sideEffects": false`, so a bundler may
  * drop a module that is only imported for its side effects.
  */
+import { randomFillSync } from "node:crypto";
 import type { platform } from "./core/platform.mts";
+
+/** Fills `target` with random bytes from Node; the source for `core/random.mts` where there is no global `crypto` (Node 18). */
+export function randomFill(target: Uint8Array): void {
+	randomFillSync(target);
+}
 
 export const capabilities: platform = {
 	read: async (url) => (await import("node:fs/promises")).readFile(url),

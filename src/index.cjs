@@ -13,6 +13,15 @@
  *
  */
 
+/**
+ * @fileoverview CommonJS entry point: the generic CLDMV drop-in shim
+ * (CLDMV/.github docs/conventions/package-layout.md).
+ *
+ * It returns what `import` gives. The package exports several distinct values, so
+ * `require("@cldmv/sqlite-wasm")` is the module object (`{ default, open, error, err }`).
+ * The build copies it verbatim into dist/, where `./index.mjs` resolves to the built entry.
+ * @module sqlite-wasm/cjs-entry
+ */
 "use strict";
 
 if (!process.features?.require_module) {
@@ -23,4 +32,21 @@ if (!process.features?.require_module) {
 	throw error;
 }
 
-module.exports = require("./index.mjs");
+// Same exports as `import`, in the usual CommonJS shape. When every export is one function or object
+// (a default plus a named alias, or a single named export), require(x) is that value, so require(x)(...)
+// works, and it carries .default and every exported name. Anything else is the module object
+// ({ default, ...named }).
+const esm = require("./index.mjs");
+const keys = Object.keys(esm).filter((key) => key !== "__esModule");
+const values = new Set(keys.map((key) => esm[key]));
+let entry = esm;
+if (values.size === 1) {
+	const value = esm[keys[0]];
+	if (value !== null && (typeof value === "function" || typeof value === "object")) {
+		for (const key of new Set(["default", ...keys])) {
+			if (!(key in value)) value[key] = value;
+		}
+		entry = value;
+	}
+}
+module.exports = entry;

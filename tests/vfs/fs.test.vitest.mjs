@@ -13,7 +13,7 @@
  *
  */
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { create } from "../../src/vfs/fs.mts";
@@ -131,6 +131,23 @@ describe("fs driver: files", () => {
 		expect(driver.access(locked, ACCESS_READWRITE)).toBe(process.getuid?.() === 0);
 		expect(driver.access(join(dir, "missing"), ACCESS_READ)).toBe(false);
 		expect(driver.fullPathname("rel/x.db")).toBe(resolve("rel/x.db"));
+	});
+
+	it("counts any stat failure as missing, like SQLite's unix VFS", () => {
+		const dir = scratch();
+		const driver = create();
+		const hidden = join(dir, "hidden");
+		mkdirSync(hidden, 0o000);
+		try {
+			// statSync on a path inside a directory the process cannot traverse throws EACCES even with
+			// throwIfNoEntry: false, and a symlink loop throws ELOOP — both read as "not there".
+			expect(driver.access(join(hidden, "journal"), EXISTS)).toBe(false);
+			const loop = join(dir, "loop");
+			symlinkSync(loop, loop);
+			expect(driver.access(loop, EXISTS)).toBe(false);
+		} finally {
+			chmodSync(hidden, 0o700);
+		}
 	});
 
 	it("tracks lock levels across handles and driver objects in one process", () => {

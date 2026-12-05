@@ -1,6 +1,6 @@
 {
 	"name": "@cldmv/sqlite-wasm",
-	"version": "0.2.3",
+	"version": "0.3.0",
 	"description": "SQLite compiled to WebAssembly for Node.js and browsers, with file storage on disk and in OPFS",
 	"type": "module",
 	"license": "Apache-2.0",
@@ -106,7 +106,7 @@
 		"./package.json": "./package.json"
 	},
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=18.0.0"
 	},
 	"devEngines": {
 		"runtime": {
@@ -135,6 +135,7 @@
 		"pretest": "npm run build",
 		"test": "node tests/run-vitest.mjs && npm run test:cjs && npm run test:dist",
 		"test:cjs": "npm run build && node --test tests/cjs/entry.test.cjs tests/cjs/drizzle.test.cjs",
+		"test:node18": "node tests/node18/run.mjs",
 		"test:dist": "npm run build && node tests/run-vitest.mjs --mode=dist",
 		"test:browser": "playwright install chromium-headless-shell && vitest run --config .configs/vitest.browser.config.mjs",
 		"test:watch": "vitest --config .configs/vitest.config.mjs",
@@ -153,12 +154,12 @@
 		"minimatch": "^11.0.3"
 	},
 	"devDependencies": {
-		"@cldmv/configs": "^1.4.0",
-		"@cldmv/eslint-plugin-jsonv": "^1.1.2",
-		"@cldmv/fix-headers": "^2.5.0",
-		"@cldmv/jsonv": "^1.2.2",
-		"@cldmv/prettier-plugin-jsonv": "^1.2.2",
-		"@cldmv/vitest-runner": "^1.9.0",
+		"@cldmv/configs": "^1.6.0",
+		"@cldmv/eslint-plugin-jsonv": "^2.0.1",
+		"@cldmv/fix-headers": "^2.6.3",
+		"@cldmv/jsonv": "^1.2.5",
+		"@cldmv/prettier-plugin-jsonv": "^1.2.5",
+		"@cldmv/vitest-runner": "^1.11.6",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.1.1",

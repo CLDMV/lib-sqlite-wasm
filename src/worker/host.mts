@@ -104,11 +104,13 @@ export function serve(scope: endpoint, dependencies: dependencies): () => void {
 			case "columns":
 				return need().columns(item.sql);
 			case "attach":
-				return need().db.attach(item.path, item.schema);
+				return need().db.attach(item.path, item.schema, item.storage === undefined ? {} : { storage: item.storage });
 			case "detach":
 				return need().db.detach(item.schema);
 			case "backup":
-				return need().db.backup(item.target, item.schema === undefined ? {} : { schema: item.schema });
+				return need().db.backup(item.target, { schema: item.schema, storage: item.storage });
+			case "vacuum":
+				return need().db.vacuum(item.target, { schema: item.schema, storage: item.storage });
 			case "serialize":
 				return need().db.serialize(item.schema);
 			case "begin":

@@ -45,6 +45,8 @@ export interface DriverOptions {
 	create: boolean;
 	/** Busy timeout in milliseconds; also how long opening waits for another process or tab to let go. */
 	timeout: number;
+	/** How long opening waits for another process or tab to let go, in ms; `timeout` when absent. */
+	wait?: number;
 	/** The cross-process lock: "beside", "temp", "db" or a folder path (node-fs only; other drivers ignore it). */
 	lock: string;
 }
@@ -56,11 +58,12 @@ export interface DriverOptions {
  *   - `prepare(path, options)` runs before sqlite3_open_v2 / ATTACH and resolves to the name SQLite opens;
  *   - `release(name)` runs after sqlite3_close_v2 / DETACH (and when an open or attach fails after `prepare`). Close
  *     is synchronous, so a promise it returns is not awaited and its rejection is ignored;
+ *     `discard` asks the driver to also remove the database file when it is empty (a claim whose statement failed);
  *   - `held(name)` reports the lock kind in effect for a prepared name (`db.info.lock`).
  */
 export interface StorageDriver extends VfsDriver {
 	prepare?(path: string, options: DriverOptions): Promise<string>;
-	release?(name: string): unknown;
+	release?(name: string, discard?: boolean): unknown;
 	held?(name: string): string;
 }
 

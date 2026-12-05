@@ -21,7 +21,7 @@ import { SQLITE_DONE, SQLITE_MISUSE, SQLITE_OK, SQLITE_ROW } from "../core/const
 import type { StorageKind } from "../vfs/registry.mts";
 import { error } from "./error.mts";
 import type { Runtime } from "./runtime.mts";
-import { bindAll, columnValue, type value } from "./values.mts";
+import { bindAll, type bindPlan, columnValue, type value } from "./values.mts";
 
 /** A prepared statement's handle; `pointer` is 0 once it has been finalized. */
 export interface StatementState {
@@ -38,6 +38,8 @@ export interface Connection {
 	readonly readonly: boolean;
 	readonly create: boolean;
 	readonly timeout: number;
+	/** The `wait` option as given (attachments and backups reuse it); the owner-lock wait follows `timeout` when absent. */
+	readonly wait: number | undefined;
 	readonly journal: string;
 	readonly bigint: boolean;
 	/** The `lock` option as given (attachments and backups reuse it). */
@@ -179,8 +181,8 @@ export function prepareOne(connection: Connection, sql: string, persistent: bool
 }
 
 /** Binds `parameters` to `stmt`, throwing the SQLite error if a bind fails. */
-export function bind(connection: Connection, stmt: number, parameters: readonly unknown[], sql: string): void {
-	const rc = bindAll(connection.runtime.instance, stmt, parameters);
+export function bind(connection: Connection, stmt: number, parameters: readonly unknown[], sql: string, plan?: bindPlan): void {
+	const rc = bindAll(connection.runtime.instance, stmt, parameters, plan);
 	if (rc !== SQLITE_OK) throw failure(connection, rc, sql);
 }
 
@@ -203,7 +205,11 @@ export function query(connection: Connection, sql: string, parameters: readonly 
 		const rows: Record<string, value>[] = [];
 		while (step(connection, stmt, sql)) {
 			const row: Record<string, value> = {};
-			names.forEach((name, i) => (row[name] = columnValue(connection.runtime.instance, stmt, i, connection.bigint)));
+			let at = 0;
+			for (const name of names) {
+				row[name] = columnValue(connection.runtime.instance, stmt, at, connection.bigint);
+				at++;
+			}
 			rows.push(row);
 		}
 		return rows;

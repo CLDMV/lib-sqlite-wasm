@@ -27,6 +27,7 @@ export const SQLITE_CANTOPEN = 14;
 export const SQLITE_MISUSE = 21;
 export const SQLITE_ROW = 100;
 export const SQLITE_DONE = 101;
+export const SQLITE_FULL = 13;
 export const SQLITE_IOERR = 10;
 export const SQLITE_IOERR_READ = SQLITE_IOERR | (1 << 8);
 export const SQLITE_IOERR_SHORT_READ = SQLITE_IOERR | (2 << 8);
@@ -52,6 +53,8 @@ export const SQLITE_OPEN_URI = 0x00000040;
 export const SQLITE_OPEN_MAIN_DB = 0x00000100;
 export const SQLITE_OPEN_TEMP_DB = 0x00000200;
 export const SQLITE_OPEN_MAIN_JOURNAL = 0x00000800;
+export const SQLITE_OPEN_SUBJOURNAL = 0x00002000;
+export const SQLITE_OPEN_SUPER_JOURNAL = 0x00004000;
 export const SQLITE_OPEN_WAL = 0x00080000;
 export const SQLITE_OPEN_EXRESCODE = 0x02000000;
 

@@ -55,7 +55,7 @@ await build({
 	bundle: false,
 	format: "esm",
 	platform: "neutral",
-	target: ["node20", "es2022"],
+	target: ["node18", "es2022"],
 	minify: true,
 	keepNames: true,
 	sourcemap: true,

@@ -30,6 +30,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const READWRITE_CREATE_MAIN = 0x2 | 0x4 | 0x100;
 const READWRITE_CREATE = 0x2 | 0x4;
+const READWRITE_CREATE_JOURNAL = 0x2 | 0x4 | 0x800;
 const [OK, CANTOPEN] = [0, 14];
 
 let nextId = 3_000_000;
@@ -124,28 +125,35 @@ describe("owner lock races", () => {
 });
 
 describe("creating files", () => {
-	/** How often the driver opened `directory` to fsync it (only after creating a file in it). */
+	/** How often the driver opened `directory` to fsync it. */
 	const syncs = (directory) => vi.mocked(openSync).mock.calls.filter(([path, flags]) => path === directory && flags === "r").length;
 
 	it("knows from the open itself whether it created the file", () => {
 		const dir = scratch();
-		const path = join(dir, "f");
+		const path = join(dir, "journal");
 		const driver = create({ timeout: 0 });
 		const first = id();
-		expect(driver.open(path, first, READWRITE_CREATE)).toBe(OK);
+		// A created journal makes its directory entry durable with its first sync; creating it syncs nothing.
+		expect(driver.open(path, first, READWRITE_CREATE_JOURNAL)).toBe(OK);
+		expect(syncs(dir)).toBe(0);
+		driver.sync(first, 0);
+		expect(syncs(dir)).toBe(1);
+		// Only once: later syncs are the file's own business.
+		driver.sync(first, 0);
 		expect(syncs(dir)).toBe(1);
 		driver.close(first);
 		vi.mocked(openSync).mockClear();
-		// Already there: opened without creating, so the folder needs no fsync.
+		// Already there: opened without creating, so even its first sync makes no directory durable.
 		const second = id();
-		expect(driver.open(path, second, READWRITE_CREATE)).toBe(OK);
+		expect(driver.open(path, second, READWRITE_CREATE_JOURNAL)).toBe(OK);
+		driver.sync(second, 0);
 		expect(syncs(dir)).toBe(0);
 		driver.close(second);
 	});
 
 	it("creates the file again when it is deleted between finding it and opening it", () => {
 		const dir = scratch();
-		const path = join(dir, "f");
+		const path = join(dir, "journal");
 		writeFileSync(path, "x");
 		vi.mocked(openSync)
 			.mockImplementationOnce(() => {
@@ -157,7 +165,9 @@ describe("creating files", () => {
 			});
 		const driver = create({ timeout: 0 });
 		const file = id();
-		expect(driver.open(path, file, READWRITE_CREATE)).toBe(OK);
+		expect(driver.open(path, file, READWRITE_CREATE_JOURNAL)).toBe(OK);
+		// The file it made again is a fresh journal: its first sync makes the directory durable again.
+		driver.sync(file, 0);
 		expect(syncs(dirname(path))).toBe(1);
 		expect(driver.size(file)).toBe(0);
 		driver.close(file);

@@ -104,19 +104,36 @@ function store(instance: SqliteInstance, sink: Sink, input: unknown): number {
 
 /** Binds `input` to parameter `index` (1-based) of `stmt`; returns SQLite's result code. */
 export function bindValue(instance: SqliteInstance, stmt: number, index: number, input: unknown): number {
-	const { exports } = instance;
-	return store(
-		instance,
-		{
-			null: () => exports.sqlite3_bind_null(stmt, index),
-			int64: (raw) => exports.sqlite3_bind_int64(stmt, index, raw),
-			double: (raw) => exports.sqlite3_bind_double(stmt, index, raw),
-			text: (pointer, bytes) => exports.sqlite3_bind_text(stmt, index, pointer, bytes, TRANSIENT),
-			blob: (pointer, bytes) => exports.sqlite3_bind_blob(stmt, index, pointer, bytes, TRANSIENT),
-			empty: () => exports.sqlite3_bind_zeroblob(stmt, index, 0)
-		},
-		input
-	);
+	const { exports, memory } = instance;
+	if (input === null || input === undefined) return exports.sqlite3_bind_null(stmt, index);
+	switch (typeof input) {
+		case "number":
+			return Number.isSafeInteger(input)
+				? exports.sqlite3_bind_int64(stmt, index, BigInt(input))
+				: exports.sqlite3_bind_double(stmt, index, input);
+		case "bigint":
+			return exports.sqlite3_bind_int64(stmt, index, int64(input));
+		case "boolean":
+			return exports.sqlite3_bind_int64(stmt, index, input ? 1n : 0n);
+		case "string": {
+			const text = memory.allocCString(input);
+			try {
+				return exports.sqlite3_bind_text(stmt, index, text.pointer, text.length, TRANSIENT);
+			} finally {
+				memory.free(text.pointer);
+			}
+		}
+	}
+	if (!(input instanceof Uint8Array)) throw unsupported(input);
+	// sqlite3_bind_blob / sqlite3_result_blob treat a NULL pointer as SQL NULL, so an empty blob takes the zeroblob path.
+	if (input.length === 0) return exports.sqlite3_bind_zeroblob(stmt, index, 0);
+	const pointer = memory.alloc(input.length);
+	try {
+		memory.bytes().set(input, pointer);
+		return exports.sqlite3_bind_blob(stmt, index, pointer, input.length, TRANSIENT);
+	} finally {
+		memory.free(pointer);
+	}
 }
 
 /** Sets `input` as the result of the user function call `context`. */
@@ -148,14 +165,33 @@ function isNamed(input: unknown): input is Record<string, unknown> {
 	return prototype === Object.prototype || prototype === null;
 }
 
+/** How `stmt` takes its parameters, in order: null for an anonymous parameter, else the named key. */
+export interface bindPlan {
+	readonly kinds: (string | null)[];
+}
+
+/**
+ * Builds the bind plan of `stmt` once: reading every parameter's name from wasm costs more than the bind itself,
+ * and a prepared statement's plan never changes, so its caller keeps the plan and passes it to every bind.
+ */
+export function bindPlanOf(instance: SqliteInstance, stmt: number): bindPlan {
+	const { exports, memory } = instance;
+	const kinds: (string | null)[] = [];
+	const count = exports.sqlite3_bind_parameter_count(stmt);
+	for (let index = 1; index <= count; index++) {
+		const name = memory.readCString(exports.sqlite3_bind_parameter_name(stmt, index));
+		kinds.push(name === null || name.startsWith("?") ? null : (name.slice(1) as string));
+	}
+	return { kinds };
+}
+
 /**
  * Binds `parameters` to every parameter of `stmt`. Arguments are positional values, arrays of positional values, or
  * one plain object of named values (keys without the `:`, `@` or `$` prefix). Anonymous parameters (`?`, `?NNN`) take
  * the positional values in order. Every parameter must get a value and every positional value must be used.
  * Returns SQLite's result code from the first bind that failed, or SQLITE_OK.
  */
-export function bindAll(instance: SqliteInstance, stmt: number, parameters: readonly unknown[]): number {
-	const { exports, memory } = instance;
+export function bindAll(instance: SqliteInstance, stmt: number, parameters: readonly unknown[], plan?: bindPlan): number {
 	const positional: unknown[] = [];
 	let named: Record<string, unknown> | undefined;
 	for (const parameter of parameters) {
@@ -165,72 +201,51 @@ export function bindAll(instance: SqliteInstance, stmt: number, parameters: read
 			named = parameter;
 		} else positional.push(parameter);
 	}
-	const count = exports.sqlite3_bind_parameter_count(stmt);
+	const kinds = plan === undefined ? bindPlanOf(instance, stmt).kinds : plan.kinds;
 	let next = 0;
-	for (let index = 1; index <= count; index++) {
-		const name = memory.readCString(exports.sqlite3_bind_parameter_name(stmt, index));
+	let index = 1;
+	for (const key of kinds) {
 		let input: unknown;
-		if (name === null || name.startsWith("?")) {
-			if (next >= positional.length) throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${count} parameters)`);
+		if (key === null) {
+			if (next >= positional.length)
+				throw new RangeError(`sqlite-wasm: too few parameter values (the statement has ${kinds.length} parameters)`);
 			input = positional[next++];
 		} else {
-			const key = name.slice(1);
 			if (!named || !Object.hasOwn(named, key)) throw new RangeError(`sqlite-wasm: missing named parameter "${key}"`);
 			input = named[key];
 		}
 		const rc = bindValue(instance, stmt, index, input);
 		if (rc !== SQLITE_OK) return rc;
+		index++;
 	}
-	if (next < positional.length) throw new RangeError(`sqlite-wasm: too many parameter values (the statement takes ${next})`);
+	if (next < positional.length) throw new RangeError(`sqlite-wasm: too many parameter values (the statement takes ${kinds.length})`);
 	return SQLITE_OK;
 }
 
-/** Accessors for one value (a result column or a function argument). */
-interface Source {
-	type(): number;
-	int64(): bigint;
-	double(): number;
-	text(): number;
-	blob(): number;
-	bytes(): number;
-}
-
-/** Reads one value through `source`. */
-function read(instance: SqliteInstance, source: Source, bigint: boolean): value {
-	switch (source.type()) {
+/** Reads one value through the `sqlite3_column_*` family for the current row of `stmt`. */
+function readColumn(instance: SqliteInstance, exports: SqliteInstance["exports"], stmt: number, index: number, bigint: boolean): value {
+	switch (exports.sqlite3_column_type(stmt, index)) {
 		case SQLITE_INTEGER:
-			return integer(source.int64(), bigint);
+			return integer(exports.sqlite3_column_int64(stmt, index), bigint);
 		case SQLITE_FLOAT:
-			return source.double();
+			return exports.sqlite3_column_double(stmt, index);
 		case SQLITE_NULL:
 			return null;
 		case SQLITE_BLOB: {
 			// The pointer first, then the length (sqlite.org/c3ref/column_blob.html); an empty blob has a NULL pointer.
-			const at = source.blob();
-			return instance.memory.bytes().slice(at, at + source.bytes());
+			const at = exports.sqlite3_column_blob(stmt, index);
+			return instance.memory.bytes().slice(at, at + exports.sqlite3_column_bytes(stmt, index));
 		}
 		default: {
-			const at = source.text();
-			return instance.memory.readUtf8(at, source.bytes());
+			const at = exports.sqlite3_column_text(stmt, index);
+			return instance.memory.readUtf8(at, exports.sqlite3_column_bytes(stmt, index));
 		}
 	}
 }
 
 /** Column `index` of the current row of `stmt`. */
 export function columnValue(instance: SqliteInstance, stmt: number, index: number, bigint: boolean): value {
-	const { exports } = instance;
-	return read(
-		instance,
-		{
-			type: () => exports.sqlite3_column_type(stmt, index),
-			int64: () => exports.sqlite3_column_int64(stmt, index),
-			double: () => exports.sqlite3_column_double(stmt, index),
-			text: () => exports.sqlite3_column_text(stmt, index),
-			blob: () => exports.sqlite3_column_blob(stmt, index),
-			bytes: () => exports.sqlite3_column_bytes(stmt, index)
-		},
-		bigint
-	);
+	return readColumn(instance, instance.exports, stmt, index, bigint);
 }
 
 /** The `argc` arguments at `argv` of a user function call. */
@@ -239,20 +254,26 @@ export function argumentValues(instance: SqliteInstance, argc: number, argv: num
 	const values: value[] = [];
 	for (let i = 0; i < argc; i++) {
 		const handle = memory.view().getUint32(argv + i * 4, true);
-		values.push(
-			read(
-				instance,
-				{
-					type: () => exports.sqlite3_value_type(handle),
-					int64: () => exports.sqlite3_value_int64(handle),
-					double: () => exports.sqlite3_value_double(handle),
-					text: () => exports.sqlite3_value_text(handle),
-					blob: () => exports.sqlite3_value_blob(handle),
-					bytes: () => exports.sqlite3_value_bytes(handle)
-				},
-				bigint
-			)
-		);
+		switch (exports.sqlite3_value_type(handle)) {
+			case SQLITE_INTEGER:
+				values.push(integer(exports.sqlite3_value_int64(handle), bigint));
+				break;
+			case SQLITE_FLOAT:
+				values.push(exports.sqlite3_value_double(handle));
+				break;
+			case SQLITE_NULL:
+				values.push(null);
+				break;
+			case SQLITE_BLOB: {
+				const at = exports.sqlite3_value_blob(handle);
+				values.push(instance.memory.bytes().slice(at, at + exports.sqlite3_value_bytes(handle)));
+				break;
+			}
+			default: {
+				const at = exports.sqlite3_value_text(handle);
+				values.push(instance.memory.readUtf8(at, exports.sqlite3_value_bytes(handle)));
+			}
+		}
 	}
 	return values;
 }
