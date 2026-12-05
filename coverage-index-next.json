@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"commit": "b53df1805cc29d355340c6e924b3b204e3a5108d",
+	"commit": "e26da85ea1e25d1ccf267dba93af67df36e4add0",
 	"files": {
 		"src/api/connection.mts": {
 			"handle": [
@@ -1124,8 +1124,8 @@
 				"tests/api/kind-fast.test.vitest.mjs",
 				"tests/api/statement.test.vitest.mjs",
 				"tests/api/values.test.vitest.mjs",
+				"tests/drizzle/local.test.vitest.mjs",
 				"tests/drizzle/remote.test.vitest.mjs",
-				"tests/index.test.vitest.mjs",
 				"tests/worker/client.test.vitest.mjs",
 				"tests/worker/engine.test.vitest.mjs",
 				"tests/worker/share.test.vitest.mjs"
