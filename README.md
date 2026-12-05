@@ -601,7 +601,7 @@ All connections in a process share one module instance, which is what lets `ATTA
 
 ## Requirements
 
-- Node.js `>=20.19.0` at runtime (`engines`). The CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`.
+- Node.js `>=18.0.0` at runtime (`engines`), which covers [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android. That is the floor for `import`: the CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`, so on Node 18 load the package with `import()`. Node 18 has no global `crypto`, so the Node entry takes its random bytes from `node:crypto`. WebAssembly has to be available: it is on Android's nodejs-mobile, but not on iOS, where the JIT-less V8 has none. `npm run test:node18` loads the built `dist/` on Node 18 (see Development).
 - Working on this repository needs Node.js `>=22.22.0` (`devEngines`).
 - Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`.
 
@@ -617,7 +617,7 @@ node --conditions=sqlite-wasm-dev app.mts
 
 (The wasm itself still has to be built once.)
 
-Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
+Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run test:node18` (the built package on Node 18, fetched with `npx`), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
 
 [![CodeFactor]][codefactor_url] [![OpenSSF Scorecard]][ossf_scorecard_url] [![npms.io score]][npms_url] [![npm unpacked size]][npm_size_url] [![Repo size]][repo_size_url]
 

@@ -281,7 +281,7 @@ Each export has a `sqlite-wasm-dev` condition with `types` and `import` pointing
 
 **CommonJS.** `src/index.cjs` and `src/drizzle.cjs` are the generic CLDMV CommonJS shim (it returns what `import` gives, here the module object), copied verbatim into `dist/`, never a second bundle. They rely on Node's synchronous `require(esm)` and refuse with a clear message where it is missing. Because of that, no module in the ESM graph may use top-level `await`: nothing runs at import time, and the wasm is compiled on the first `sqlite.open()` and cached.
 
-Runtime floor: Node.js `>=20.19.0` (`engines`); the CommonJS entries need `^20.19.0` or `>=22.13.0`. The development floor is `>=22.22.0` (`devEngines`). There are no runtime dependencies.
+Runtime floor: Node.js `>=18.0.0` (`engines`, the floor for `import`; the ESM output is built for `node18`, and `tests/node18/smoke.mjs` loads `dist/` on 18.0.0 and the latest 18); the CommonJS entries need `^20.19.0` or `>=22.13.0`. The development floor is `>=22.22.0` (`devEngines`). There are no runtime dependencies.
 
 ## Testing
 

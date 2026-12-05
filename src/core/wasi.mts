@@ -22,6 +22,7 @@
  * dependency fails loudly at load time and gets a shim added here deliberately.
  */
 import type { WasmMemory } from "./memory.mts";
+import { fillRandom } from "./random.mts";
 
 /** The import module name wasi-sdk's wasm32-wasip1 target uses. */
 export const WASI_MODULE = "wasi_snapshot_preview1";
@@ -34,7 +35,7 @@ export function createWasiImports(memory: () => WasmMemory | undefined): Record<
 	return {
 		/** Fills `length` bytes at `buffer` from the host's CSPRNG. */
 		random_get(buffer: number, length: number): number {
-			crypto.getRandomValues((memory() as WasmMemory).bytes().subarray(buffer, buffer + length));
+			fillRandom((memory() as WasmMemory).bytes().subarray(buffer, buffer + length));
 			return ERRNO_SUCCESS;
 		}
 	};

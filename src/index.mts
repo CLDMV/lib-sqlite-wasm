@@ -29,10 +29,12 @@ import { error } from "./api/error.mts";
 import { kinds } from "./api/kind.mts";
 import { open } from "./api/open.mts";
 import { provide } from "./core/platform.mts";
-import { capabilities } from "./node.mts";
+import { provideRandom } from "./core/random.mts";
+import { capabilities, randomFill } from "./node.mts";
 
 // The main entry runs in Node: the shared code reads the wasm from disk, opens files and checks processes through these.
 provide(capabilities);
+provideRandom(randomFill);
 
 /** The package's API. */
 export interface sqlite {
