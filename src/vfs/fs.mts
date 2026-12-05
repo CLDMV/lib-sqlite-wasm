@@ -133,6 +133,8 @@ interface prepared {
 	kind: string;
 	directory: string | undefined;
 	count: number;
+	/** Whether the file didn't exist when the lock was first taken, so an empty one after a failure is this library's own. */
+	created: boolean;
 }
 
 /** The contents of `owner.json`. */
@@ -627,14 +629,20 @@ export class driver implements VfsDriver {
 				if (!(await enter(directory, timeout, kind === "temp" ? PRIVATE : SHARED))) throw busy(name, directory);
 			}
 		}
-		preparations.set(name, { kind, directory, count: 1 });
+		preparations.set(name, { kind, directory, count: 1, created: statSync(name, { throwIfNoEntry: false }) === undefined });
 		return name;
 	}
 
 	/** Drops what `prepare()` took for `name`. */
-	release(name: string): void {
+	release(name: string, discard = false): void {
 		const entry = preparations.get(name);
 		if (!entry) return;
+		// Only the last claim on a file this library created may remove it, and only while still empty: a file the caller
+		// made is theirs to keep.
+		if (discard && entry.created && entry.count === 1) {
+			const stats = statSync(name, { throwIfNoEntry: false });
+			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
+		}
 		if (entry.directory !== undefined) release(entry.directory);
 		if (--entry.count === 0) preparations.delete(name);
 	}

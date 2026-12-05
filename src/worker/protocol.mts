@@ -71,6 +71,7 @@ export type call =
 	| { op: "attach"; path: string; schema: string; storage?: storage }
 	| { op: "detach"; schema: string }
 	| { op: "backup"; target: string; schema?: string; storage?: storage }
+	| { op: "vacuum"; target: string; schema?: string; storage?: storage }
 	| { op: "serialize"; schema?: string }
 	| { op: "begin"; mode: string }
 	| { op: "commit" }
