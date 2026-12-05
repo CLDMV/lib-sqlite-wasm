@@ -103,4 +103,46 @@ describe("VfsRouter", () => {
 		expect(router.delete("f", false)).toBe(0);
 		expect(a.files()).toEqual([]);
 	});
+
+	it("sends an unclaimed main-database file to the persistent driver, and releases the route when it closes", () => {
+		const fallback = new MemoryDriver();
+		const real = new MemoryDriver();
+		const router = new VfsRouter(fallback);
+		router.persist(real, "fs");
+		// The target of `VACUUM INTO`: a named main-database file SQLite opens on its own, with its journal behind it.
+		const MAIN_DB = 0x100;
+		const CREATE = 0x4;
+		expect(router.open("target", 1, MAIN_DB | CREATE)).toBe(0);
+		expect(real.files()).toContain("target");
+		expect(router.open("target-journal", 2, MAIN_DB | CREATE)).toBe(0);
+		expect(real.files()).toContain("target-journal");
+		expect(router.close(1)).toBe(0);
+		expect(router.close(2)).toBe(0);
+		// The route went away with the file: the name is unclaimed again.
+		expect(router.route("target")).toBe(fallback);
+		expect(router.route("target-journal")).toBe(fallback);
+	});
+
+	it("refuses an unclaimed main-database file without a persistent driver, and one another driver holds", () => {
+		const fallback = new MemoryDriver();
+		const router = new VfsRouter(fallback);
+		expect(() => router.open("target", 1, 0x104)).toThrow(/no storage driver is registered/);
+		// A conflict comes through the driver's full pathname: registering the unclaimed file as "free" would also
+		// route "taken", which belongs to another kind of storage.
+		const conflict = new VfsRouter(fallback);
+		conflict.register("taken", new MemoryDriver(), "memory");
+		const real = new MemoryDriver();
+		real.fullPathname = () => "taken";
+		conflict.persist(real, "fs");
+		expect(() => conflict.open("free", 1, 0x104)).toThrow(RouteConflict);
+	});
+
+	it("releases the route of an unclaimed main-database file whose open failed", () => {
+		const fallback = new MemoryDriver();
+		const router = new VfsRouter(fallback);
+		router.persist(new MemoryDriver(), "fs");
+		// Without SQLITE_OPEN_CREATE the memory driver refuses a name it doesn't hold.
+		expect(router.open("target", 1, 0x102)).toBe(14);
+		expect(router.route("target")).toBe(fallback);
+	});
 });

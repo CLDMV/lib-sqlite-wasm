@@ -95,7 +95,7 @@ describe("database", () => {
 	it("attaches and detaches databases on the same storage", async () => {
 		const db = await memory();
 		const other = unique("attached");
-		await db.attach(other, "other");
+		await db.attach(other, "other", { storage: "memory" });
 		db.execute("create table other.t (x); insert into other.t values (1)");
 		expect(db.pragma.get("other.journal_mode")).toBe("wal");
 		expect(files(other)).toContain(`${other}-wal`);
@@ -116,11 +116,14 @@ describe("database", () => {
 
 	it("attach reports failures and releases what it claimed", async () => {
 		const db = await memory();
-		await db.attach(unique(), "one");
+		await db.attach(unique(), "one", { storage: "memory" });
 		const again = unique("again");
-		expect(await rejected(db.attach(again, "one"))).toMatchObject({ code: "SQLITE_ERROR", message: "database one is already in use" });
+		expect(await rejected(db.attach(again, "one", { storage: "memory" }))).toMatchObject({
+			code: "SQLITE_ERROR",
+			message: "database one is already in use"
+		});
 		// The failed attach released its claim on `again`.
-		await db.attach(again, "two");
+		await db.attach(again, "two", { storage: "memory" });
 		expect(await rejected(db.attach(1, "x"))).toBeInstanceOf(TypeError);
 		expect(await rejected(db.attach("x.db", 1))).toBeInstanceOf(TypeError);
 		expect(await rejected(db.detach("nothing"))).toMatchObject({ code: "SQLITE_ERROR", message: "no such database: nothing" });
@@ -143,13 +146,44 @@ describe("database", () => {
 		expect(await rejected(pending)).toMatchObject({ code: "SQLITE_MISUSE" });
 	});
 
+	it("attaches a file target on real storage by default", async () => {
+		const driver = new MemoryDriver();
+		const previous = install("fs", async () => ({ create: () => driver }));
+		restore.push(() => install("fs", previous));
+		const db = await memory();
+		const target = unique("attach-target");
+		await db.attach(target, "extra");
+		expect(driver.files()).toContain(target);
+		db.execute("create table extra.t (x); insert into extra.t values ('attached')");
+		db.close();
+		const file = await sqlite.open(target, { storage: "fs" });
+		expect(file.prepare("select x from t").pluck.get()).toBe("attached");
+		file.close();
+	});
+
+	it("gives a path back to real storage once its memory attach lets go of it", async () => {
+		const driver = new MemoryDriver();
+		const previous = install("fs", async () => ({ create: () => driver }));
+		restore.push(() => install("fs", previous));
+		const db = await memory();
+		const contested = unique("contested");
+		await db.attach(contested, "mine", { storage: "memory" });
+		// While the name is claimed by memory, real storage can't take it.
+		expect(await rejected(db.attach(contested, "other", { storage: "fs" }))).toMatchObject({ code: "SQLITE_CANTOPEN" });
+		await db.detach("mine");
+		// Released with the detach: the route doesn't outlive the file.
+		await db.attach(contested, "other", { storage: "fs" });
+		expect(driver.files()).toContain(contested);
+		db.close();
+	});
+
 	it("attaches read-only to a read-only connection", async () => {
 		const name = unique("ro-main");
 		const other = unique("ro-other");
 		(await memory(name)).execute("create table m (x)").close();
 		(await memory(other)).execute("create table t (x); insert into t values (5)").close();
 		const db = await memory(name, { readonly: true });
-		await db.attach(other, "other");
+		await db.attach(other, "other", { storage: "memory" });
 		expect(db.prepare("select x from other.t").pluck.get()).toBe(5);
 		expect(thrown(() => db.execute("insert into other.t values (6)"))).toMatchObject({ code: "SQLITE_READONLY" });
 		db.close();
@@ -165,7 +199,7 @@ describe("database", () => {
 		expect(copy.prepare("select x from t").pluck.get()).toBe("copied");
 		copy.close();
 
-		await db.attach(unique(), "side");
+		await db.attach(unique(), "side", { storage: "memory" });
 		db.execute("create table side.s (y); insert into side.s values ('side')");
 		const sideCopy = unique("side-backup");
 		await db.backup(sideCopy, { schema: "side", storage: "memory" });
@@ -173,6 +207,34 @@ describe("database", () => {
 		expect(side.prepare("select y from s").pluck.get()).toBe("side");
 		side.close();
 		db.close();
+	});
+
+	it("backs up into memory by default from a memory connection", async () => {
+		const db = await memory();
+		db.execute("create table t (x); insert into t values ('copied')");
+		const target = unique("backup-default");
+		await db.backup(target);
+		// The copy is an in-memory database under the target's name, like it was before attach and backup grew a
+		// `storage` option; nothing lands on real storage.
+		expect(files(target)).toEqual([target]);
+		db.close();
+	});
+
+	it("backs up onto real storage when the caller asks for it", async () => {
+		const driver = new MemoryDriver();
+		const previous = install("fs", async () => ({ create: () => driver }));
+		restore.push(() => install("fs", previous));
+		const db = await memory();
+		db.execute("create table t (x); insert into t values ('copied')");
+		const target = unique("backup-fs");
+		await db.backup(target, { storage: "fs" });
+		expect(driver.files()).toContain(target);
+		const copy = await sqlite.open(target, { storage: "fs" });
+		expect(copy.prepare("select x from t").pluck.get()).toBe("copied");
+		copy.close();
+		db.close();
+		// Nothing of the backup lingers in the memory fallback.
+		expect(files(target)).toEqual([]);
 	});
 
 	it("reports backup failures", async () => {

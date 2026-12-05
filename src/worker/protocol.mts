@@ -33,6 +33,7 @@
  */
 import { error } from "../api/error.mts";
 import { codeName } from "../core/codes.mts";
+import type { storage } from "../api/open.mts";
 
 /** A bound parameter value. */
 export type value = null | number | bigint | string | Uint8Array | boolean;
@@ -56,6 +57,8 @@ export interface settings {
 	readonly?: boolean;
 	create?: boolean;
 	timeout?: number;
+	/** How long to wait for another tab to close the database, in ms (`Infinity` waits as long as it takes); `timeout` when absent. */
+	wait?: number;
 	bigint?: boolean;
 }
 
@@ -65,9 +68,10 @@ export type call =
 	| { op: "execute"; sql: string }
 	| { op: "statement"; sql: string; params: parameters; shape: shape; first: boolean }
 	| { op: "columns"; sql: string }
-	| { op: "attach"; path: string; schema: string }
+	| { op: "attach"; path: string; schema: string; storage?: storage }
 	| { op: "detach"; schema: string }
-	| { op: "backup"; target: string; schema?: string }
+	| { op: "backup"; target: string; schema?: string; storage?: storage }
+	| { op: "vacuum"; target: string; schema?: string; storage?: storage }
 	| { op: "serialize"; schema?: string }
 	| { op: "begin"; mode: string }
 	| { op: "commit" }
@@ -92,6 +96,8 @@ export interface failure {
 	code?: string;
 	number?: number;
 	sql?: string;
+	owner?: error["owner"];
+	folder?: string;
 }
 
 /** The result of one call. */
@@ -131,12 +137,20 @@ export function serialize(thrown: unknown, sql?: string): failure {
 	const statement = typeof fields.sql === "string" ? fields.sql : sql;
 	const wire: failure = { name: "sqlite.error", message: thrown.message, code: codeName(fields.number), number: fields.number };
 	if (statement !== undefined) wire.sql = statement;
+	const { owner, folder } = fields as { owner?: unknown; folder?: unknown };
+	if (owner !== undefined && owner !== null) wire.owner = owner as failure["owner"];
+	if (typeof folder === "string") wire.folder = folder;
 	return wire;
 }
 
 /** Turns a received failure back into an Error: `sqlite.error` for SQLite errors, a plain Error (with its name) otherwise. */
 export function revive(data: failure): Error {
-	if (data.number !== undefined) return new error(data.message, data.number, data.sql);
+	if (data.number !== undefined) {
+		const details: { owner?: NonNullable<failure["owner"]>; folder?: string } = {};
+		if (data.owner !== undefined) details.owner = data.owner;
+		if (data.folder !== undefined) details.folder = data.folder;
+		return new error(data.message, data.number, data.sql, details);
+	}
 	const plain = new Error(data.message);
 	plain.name = data.name;
 	return plain;

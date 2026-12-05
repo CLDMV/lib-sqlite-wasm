@@ -65,8 +65,14 @@ export interface options {
 	sync?: sync;
 	/** Enforce foreign keys; default true. */
 	foreign?: boolean;
-	/** How long to wait for a lock, in milliseconds; default 5000. */
+	/** How long to wait for a lock, in milliseconds; default 5000. Also the SQLite busy timeout. */
 	timeout?: number;
+	/**
+	 * How long to wait for another process (Node) or tab (browser) to let go of the database, in milliseconds. `0` fails
+	 * at once, `Infinity` waits for as long as it takes. Defaults to `timeout`; the SQLite busy timeout between
+	 * connections stays `timeout` either way.
+	 */
+	wait?: number;
 	/** Return every INTEGER as a bigint; default false (only integers outside ±2^53 are bigints). */
 	bigint?: boolean;
 	/**
@@ -90,6 +96,8 @@ export interface Settings {
 	sync: sync;
 	foreign: boolean;
 	timeout: number;
+	/** The owner-lock wait; the connection's `timeout` is used when absent. */
+	wait?: number;
 	bigint: boolean;
 	lock: string;
 }
@@ -101,6 +109,16 @@ const SYNCS: readonly string[] = ["off", "normal", "full", "extra"];
 export function resolveStorage(path: string, storage: storage): StorageKind {
 	if (path === ":memory:" || path === "") return "memory";
 	return storage === "auto" ? detect() : storage;
+}
+
+/**
+ * The storage an attach or backup target gets when the caller doesn't ask for one: the connection's own, except that a
+ * memory connection has no file behind it, so its target goes where the environment keeps files (`storage: "auto"`,
+ * resolved at the target) instead of silently creating an in-memory database under the name. An in-memory database is
+ * attached or written with an explicit `storage: "memory"`.
+ */
+export function targetStorage(own: StorageKind, requested: storage | undefined): storage {
+	return requested ?? (own === "memory" ? "auto" : own);
 }
 
 /** Validates `options` and fills in the defaults. */
@@ -115,6 +133,7 @@ export function settings(path: unknown, options: unknown): Settings {
 		sync = "normal",
 		foreign = true,
 		timeout = 5000,
+		wait,
 		bigint = false,
 		lock = "beside"
 	} = options as options;
@@ -125,8 +144,26 @@ export function settings(path: unknown, options: unknown): Settings {
 	if (!JOURNALS.includes(journal)) throw new TypeError(`sqlite-wasm: journal must be one of ${JOURNALS.join(", ")}`);
 	if (!SYNCS.includes(sync)) throw new TypeError(`sqlite-wasm: sync must be one of ${SYNCS.join(", ")}`);
 	if (!Number.isSafeInteger(timeout) || timeout < 0) throw new TypeError("sqlite-wasm: timeout must be a non-negative integer");
+	if (
+		wait !== undefined &&
+		(typeof wait !== "number" || Number.isNaN(wait) || wait < 0 || (wait !== Infinity && !Number.isSafeInteger(wait)))
+	) {
+		throw new TypeError("sqlite-wasm: wait must be a non-negative integer or Infinity");
+	}
 	if (typeof lock !== "string" || lock === "") throw new TypeError('sqlite-wasm: lock must be "beside", "temp", "db" or a folder path');
-	return { storage: resolveStorage(path, storage), readonly, create: create && !readonly, journal, sync, foreign, timeout, bigint, lock };
+	const resolved: Settings = {
+		storage: resolveStorage(path, storage),
+		readonly,
+		create: create && !readonly,
+		journal,
+		sync,
+		foreign,
+		timeout,
+		bigint,
+		lock
+	};
+	if (wait !== undefined) resolved.wait = wait;
+	return resolved;
 }
 
 /** Applies the connection settings (see the file overview for the order). */
@@ -142,7 +179,7 @@ export interface Claim {
 	name: string;
 	lock: string;
 	/** Undoes the claim at once; the promise settles when the driver's own release has finished (never rejects). */
-	release: () => Promise<void>;
+	release: (discard?: boolean) => Promise<void>;
 }
 
 /**
@@ -152,9 +189,9 @@ export interface Claim {
 export async function claim(shared: Runtime, storage: StorageKind, options: DriverOptions): Promise<Claim> {
 	const driver = await load(storage, options);
 	const name = driver.prepare ? await driver.prepare(options.path, options) : options.path;
-	const free = (): Promise<void> =>
+	const free = (discard = false): Promise<void> =>
 		// A driver's release failure has nowhere to go (close is synchronous); the promise only says when it is done.
-		Promise.resolve(driver.release?.(name)).then(
+		Promise.resolve(driver.release?.(name, discard)).then(
 			() => {},
 			() => {}
 		);
@@ -166,12 +203,16 @@ export async function claim(shared: Runtime, storage: StorageKind, options: Driv
 		await free();
 		throw new error((thrown as Error).message, SQLITE_CANTOPEN);
 	}
+	// A claim on real storage also decides where a main-database file SQLite opens on its own goes (VACUUM INTO's
+	// target): the router keeps one persistent driver for those. Only after the route registered, so a claim that
+	// failed to register does not leave its released driver behind as the persistent one.
+	if (storage !== "memory") shared.router.persist(driver, storage);
 	return {
 		name,
 		lock: driver.held?.(name) ?? "none",
-		release: () => {
+		release: (discard = false) => {
 			unroute();
-			return free();
+			return free(discard);
 		}
 	};
 }
@@ -189,6 +230,8 @@ export async function connect(path: string, resolved: Settings, extra: Record<st
 		readonly: resolved.readonly,
 		create: resolved.create,
 		timeout: resolved.timeout,
+		// Per open: a `wait` given here wins over the host's default for the OPFS driver.
+		...(resolved.wait === undefined ? {} : { wait: resolved.wait }),
 		lock: resolved.lock
 	});
 	const release = claimed.release;
@@ -217,6 +260,7 @@ export async function connect(path: string, resolved: Settings, extra: Record<st
 		readonly: resolved.readonly,
 		create: resolved.create,
 		timeout: resolved.timeout,
+		wait: resolved.wait,
 		journal: resolved.journal,
 		bigint: resolved.bigint,
 		requested: resolved.lock,
@@ -251,7 +295,7 @@ const processes = (): Promise<{ host: string; alive(pid: number): boolean }> => 
 
 /**
  * The "db" lock: a row in `_cldmv_lock` naming the process that has the database open. Opening refuses with
- * SQLITE_BUSY (after waiting up to `timeout`) while a row names another live process on this host. A writable open
+ * SQLITE_BUSY (after waiting up to `wait`, which defaults to `timeout`) while a row names another live process on this host. A writable open
  * then removes the stale rows (dead processes, other hosts) and adds its own, which close removes again; a read-only
  * open only checks. Other connections of this process don't count as a second process. This detects a second
  * process; two processes opening at the same instant can both get through.
@@ -260,16 +304,23 @@ async function check(connection: Connection): Promise<void> {
 	const { host, alive } = await processes();
 	// Locking first, as in configure(): a file in WAL mode only opens in exclusive mode.
 	execute(connection, "PRAGMA locking_mode = EXCLUSIVE");
-	const others = (): { pid: number; host: string }[] => {
+	const others = (): { pid: number; host: string; started: string }[] => {
 		if (query(connection, "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", [LOCK_TABLE]).length === 0) return [];
-		const rows = query(connection, `SELECT pid, host FROM ${LOCK_TABLE}`) as { pid: number; host: string }[];
+		const rows = query(connection, `SELECT pid, host, started FROM ${LOCK_TABLE}`) as { pid: number; host: string; started: string }[];
 		return rows.filter((each) => each.host === host && each.pid !== process.pid && alive(each.pid));
 	};
-	const deadline = Date.now() + connection.timeout;
+	const deadline = Date.now() + (connection.wait ?? connection.timeout);
 	for (let live = others(); live.length > 0; live = others()) {
 		if (Date.now() >= deadline) {
-			const [first] = live as [{ pid: number; host: string }];
-			throw new error(`database "${connection.path}" is open in process ${first.pid} on ${first.host} (lock "db")`, SQLITE_BUSY);
+			const [first] = live as [{ pid: number; host: string; started: string }];
+			throw new error(
+				`database "${connection.path}" is open in process ${first.pid} on ${first.host} (lock "db")`,
+				SQLITE_BUSY,
+				undefined,
+				{
+					owner: { pid: first.pid, hostname: first.host, started: first.started }
+				}
+			);
 		}
 		await new Promise((resolve) => setTimeout(resolve, LOCK_POLL));
 	}

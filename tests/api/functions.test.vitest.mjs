@@ -36,6 +36,8 @@ describe("db.fn.scalar", () => {
 		}
 		db.fn.scalar("constant", () => true);
 		expect(db.prepare("select constant() as v").pluck.get()).toBe(1);
+		db.fn.scalar("negated", () => false);
+		expect(db.prepare("select negated() as v").pluck.get()).toBe(0);
 		db.fn.scalar("absent", () => undefined);
 		expect(db.prepare("select absent() as v").pluck.get()).toBeNull();
 		db.fn.scalar("huge", () => 2 ** 60);

@@ -36,6 +36,7 @@
  * leads, and `db.info.watch(listener)` reports when that changes.
  */
 import { SQLITE_MISUSE } from "../core/constants.mts";
+import type { storage } from "../api/open.mts";
 import {
 	error,
 	revive,
@@ -133,10 +134,12 @@ export interface database extends transaction {
 	transaction: runner;
 	tx: runner;
 	fn: fn;
-	attach(path: string, schema: string): Promise<void>;
+	attach(path: string, schema: string, options?: { storage?: storage }): Promise<void>;
 	detach(schema: string): Promise<void>;
-	/** Copies the database (or the attached `options.schema`) into `target` in the worker's storage. */
-	backup(target: string, options?: { schema?: string }): Promise<void>;
+	/** Copies the database (or the attached `options.schema`) into `target` in the worker's storage, or where `options.storage` says. */
+	backup(target: string, options?: { schema?: string; storage?: storage }): Promise<void>;
+	/** Writes a compacted copy of the database (or the attached `options.schema`) into the new file `target` in the worker's storage, or where `options.storage` says: `VACUUM INTO` with the target prepared first, which OPFS needs. */
+	vacuum(target: string, options?: { schema?: string; storage?: storage }): Promise<void>;
 	/** The database (or attached `schema`) as the bytes of an SQLite file; the buffer is transferred from the worker. */
 	serialize(schema?: string): Promise<Uint8Array>;
 	checkpoint(mode?: "passive" | "full" | "restart" | "truncate"): Promise<row | undefined>;
@@ -477,14 +480,17 @@ function wrap(channel: link, opened: { path: string; storage: string; lock: stri
 		transaction,
 		tx: transaction,
 		fn,
-		attach: async (path, schema) => {
-			await send({ op: "attach", path, schema });
+		attach: async (path, schema, options = {}) => {
+			await send({ op: "attach", path, schema, storage: options.storage });
 		},
 		detach: async (schema) => {
 			await send({ op: "detach", schema });
 		},
 		backup: async (target, options = {}) => {
-			await send(options.schema === undefined ? { op: "backup", target } : { op: "backup", target, schema: options.schema });
+			await send({ op: "backup", target, schema: options.schema, storage: options.storage });
+		},
+		vacuum: async (target, options = {}) => {
+			await send({ op: "vacuum", target, schema: options.schema, storage: options.storage });
 		},
 		serialize: (schema) =>
 			attempt(() => send(schema === undefined ? { op: "serialize" } : { op: "serialize", schema }) as Promise<Uint8Array>),

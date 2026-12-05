@@ -17,17 +17,18 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.2.3 (November 2026)
+### Latest: v0.3.0 (December 2026)
 
-- **CI cancels superseded runs on `next` and `hotfixes`** — a newer push now replaces the older run instead of every run finishing. CI only; no runtime code changed.
-- [View full v0.2.3 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md)
+- **File storage is correct under failure, and the engine is much faster** — `VACUUM INTO`, `db.attach()` and `db.backup()` now write their targets through real storage instead of a silent in-memory no-op, a full disk reports `SQLITE_FULL` like native SQLite, and directory fsyncs only fire when SQLite asks. Keyed reads run ~8x faster than node-sqlite3-wasm, range scans 1.6–2.9x, joins 1.7x, batched transactions at parity, and the `synchronous=OFF` path ~2x at autocommit — the full three-engine matrix (including native `node:sqlite`) is on the new [benchmarks page](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/BENCHMARKS.md).
+- **Opt-in `sqlite.kinds.rank` ordering helper** — orders a mixed column by kind in SQLite's own storage-class order (null, numbers, text, blobs), registered with one `db.fn.scalar()` call; nothing changes until you register it.
+- [View full v0.3.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md)
 
 ### Recent Releases
 
+- **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 - **v0.2.2** (November 2026) — CI builds and tests on macOS, on Apple Silicon and Intel; no runtime code changes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.2.md))
 - **v0.2.1** (November 2026) — `dist/` is one minified file per source module instead of hashed chunks; same API ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.1.md))
 - **v0.2.0** (November 2026) — `bytes()` blob column for Drizzle that needs no `Buffer`, plus a design document ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.0.md))
-- **v0.1.0** (November 2026) — First release: SQLite 3.54.1 in WebAssembly for Node.js and browsers, with OPFS, multi-tab sharing and a Drizzle driver ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.1.0.md))
 
 ## Contents
 
@@ -132,24 +133,26 @@ import sqlite from "@cldmv/sqlite-wasm";
 // or: import { open, error, err } from "@cldmv/sqlite-wasm";
 ```
 
-| Member                              | Description                                    |
-| ----------------------------------- | ---------------------------------------------- |
-| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`. |
-| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.       |
+| Member                              | Description                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                         |
+| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                               |
+| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering). |
 
 #### Open options
 
-| Option     | Default    | Description                                                                                                                                                        |
-| ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `storage`  | `"auto"`   | `"auto"`, `"fs"`, `"opfs"` or `"memory"`. `"auto"` picks `fs` in Node and `opfs` in a dedicated browser worker. The paths `":memory:"` and `""` always use memory. |
-| `readonly` | `false`    | Open read-only.                                                                                                                                                    |
-| `create`   | `true`     | Create the file if it does not exist (ignored when read-only).                                                                                                     |
-| `journal`  | `"wal"`    | `"wal"`, `"truncate"` or `"delete"`. See [journal modes](#journal-modes).                                                                                          |
-| `sync`     | `"normal"` | `PRAGMA synchronous`: `"off"`, `"normal"`, `"full"` or `"extra"`.                                                                                                  |
-| `foreign`  | `true`     | Enforce foreign keys.                                                                                                                                              |
-| `timeout`  | `5000`     | Milliseconds to wait for a lock held by another process or tab. Also the SQLite busy timeout.                                                                      |
-| `bigint`   | `false`    | Return every INTEGER as a `bigint`. Integers outside the safe range are always `bigint`.                                                                           |
-| `lock`     | `"beside"` | Node only: how other processes are kept out. See [locking](#locking).                                                                                              |
+| Option     | Default    | Description                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage`  | `"auto"`   | `"auto"`, `"fs"`, `"opfs"` or `"memory"`. `"auto"` picks `fs` in Node and `opfs` in a dedicated browser worker. The paths `":memory:"` and `""` always use memory.                                                                                                                                                                                                             |
+| `readonly` | `false`    | Open read-only.                                                                                                                                                                                                                                                                                                                                                                |
+| `create`   | `true`     | Create the file if it does not exist (ignored when read-only).                                                                                                                                                                                                                                                                                                                 |
+| `journal`  | `"wal"`    | `"wal"`, `"truncate"` or `"delete"`. See [journal modes](#journal-modes).                                                                                                                                                                                                                                                                                                      |
+| `sync`     | `"normal"` | `PRAGMA synchronous`: `"off"`, `"normal"`, `"full"` or `"extra"`.                                                                                                                                                                                                                                                                                                              |
+| `foreign`  | `true`     | Enforce foreign keys.                                                                                                                                                                                                                                                                                                                                                          |
+| `timeout`  | `5000`     | Milliseconds to wait for a lock held by another process or tab, unless `wait` is given. Also the SQLite busy timeout.                                                                                                                                                                                                                                                          |
+| `wait`     | `timeout`  | Milliseconds to wait for another process (Node) or tab (browser) to let go of the database. `0` fails at once, `Infinity` waits as long as it takes. Leaves the busy timeout alone, so `{ wait: 0 }` never waits on another process while connections in this process still wait `timeout` for each other. Applies to `open()`, `attach()`, `backup()` and `vacuum()` targets. |
+| `bigint`   | `false`    | Return every INTEGER as a `bigint`. Integers outside the safe range are always `bigint`.                                                                                                                                                                                                                                                                                       |
+| `lock`     | `"beside"` | Node only: how other processes are kept out. See [locking](#locking).                                                                                                                                                                                                                                                                                                          |
 
 ### `database`
 
@@ -157,28 +160,29 @@ import sqlite from "@cldmv/sqlite-wasm";
 const db = await sqlite.open("app.sqlite3");
 ```
 
-| Member                                                  | Description                                                                                                                                                                              |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `db.prepare(sql, { bigint }?)` (alias `db.prep`)        | Compiles one statement and returns a `statement`. Throws if the SQL holds more than one statement.                                                                                       |
-| `db.execute(sql)` (alias `db.exec`)                     | Runs one or more statements and discards rows. Returns `db`.                                                                                                                             |
-| `db.transaction(callback)` (alias `db.tx`)              | Wraps `callback` so each call runs in a transaction. See [transactions](#transactions).                                                                                                  |
-| `db.pragma.get(name)`                                   | The first value `PRAGMA name` returns.                                                                                                                                                   |
-| `db.pragma.set(name, value)`                            | Runs `PRAGMA name = value` and returns the first value it returns, if any.                                                                                                               |
-| `db.pragma.all(name, argument?)`                        | Every row `PRAGMA name` (or `PRAGMA name(argument)`) returns.                                                                                                                            |
-| `db.fn.scalar(name, callback, options?)`                | Registers a scalar function.                                                                                                                                                             |
-| `db.fn.aggregate(name, definition)` (alias `db.fn.agg`) | Registers an aggregate, or a window function when `inverse` is given.                                                                                                                    |
-| `db.fn.collation(name, compare)`                        | Registers a collation.                                                                                                                                                                   |
-| `await db.attach(path, schema, { storage }?)`           | Attaches another database file as `schema`.                                                                                                                                              |
-| `await db.detach(schema)`                               | Detaches it.                                                                                                                                                                             |
-| `await db.backup(target, { storage, schema }?)`         | Copies the database (or an attached `schema`) into the file `target` with SQLite's backup API, replacing what was there.                                                                 |
-| `db.serialize(schema?)`                                 | The database (or an attached schema) as a `Uint8Array` holding an SQLite file.                                                                                                           |
-| `db.checkpoint(mode?)` (alias `db.ckpt`)                | Runs a WAL checkpoint; `mode` is `"passive"` (default), `"full"`, `"restart"` or `"truncate"`. Returns `{ busy, log, checkpointed }`.                                                    |
-| `db.close()`                                            | Finalizes every statement and closes the connection. A WAL database is checkpointed and its `-wal` file removed, so native SQLite can open it afterwards. Calling it again does nothing. |
-| `db.info.path`                                          | The path the database was opened with.                                                                                                                                                   |
-| `db.info.storage`                                       | The storage driver in use.                                                                                                                                                               |
-| `db.info.lock`                                          | The lock in effect: `"beside"`, `"temp"`, the folder you passed, `"db"`, `"web"` (OPFS) or `"none"` (memory). `"beside"` reads `"temp"` when it fell back.                               |
-| `db.info.open`                                          | Whether the connection is still open.                                                                                                                                                    |
-| `db.info.transaction`                                   | Whether a transaction is open.                                                                                                                                                           |
+| Member                                                  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db.prepare(sql, { bigint }?)` (alias `db.prep`)        | Compiles one statement and returns a `statement`. Throws if the SQL holds more than one statement.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `db.execute(sql)` (alias `db.exec`)                     | Runs one or more statements and discards rows. Returns `db`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `db.transaction(callback)` (alias `db.tx`)              | Wraps `callback` so each call runs in a transaction. See [transactions](#transactions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `db.pragma.get(name)`                                   | The first value `PRAGMA name` returns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `db.pragma.set(name, value)`                            | Runs `PRAGMA name = value` and returns the first value it returns, if any.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `db.pragma.all(name, argument?)`                        | Every row `PRAGMA name` (or `PRAGMA name(argument)`) returns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `db.fn.scalar(name, callback, options?)`                | Registers a scalar function.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `db.fn.aggregate(name, definition)` (alias `db.fn.agg`) | Registers an aggregate, or a window function when `inverse` is given.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `db.fn.collation(name, compare)`                        | Registers a collation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `await db.attach(path, schema, { storage }?)`           | Attaches another database file as `schema`. The target uses this database's storage unless `options.storage` says otherwise; from a memory connection the target is a file in the environment's persistent storage, and an in-memory database takes an explicit `storage: "memory"`.                                                                                                                                                                                                                                                                                                        |
+| `await db.detach(schema)`                               | Detaches it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `await db.backup(target, { storage, schema }?)`         | Copies the database (or an attached `schema`) into the file `target` with SQLite's backup API, replacing what was there. The target uses this database's storage unless `options.storage` says otherwise — from a memory connection the copy is another in-memory database, and a file target takes an explicit `storage`.                                                                                                                                                                                                                                                                  |
+| `await db.vacuum(target, { storage, schema }?)`         | Writes a compacted copy of the database (or an attached `schema`) into the new file `target`: `VACUUM INTO` with the target claimed on real storage first. Use it instead of a bare `VACUUM INTO` statement wherever files need preparing before SQLite opens them — in the browser (OPFS) a bare statement always fails with `SQLITE_CANTOPEN`; on Node both work. The target follows the same storage rule as `attach()`: this database's storage unless `options.storage` says otherwise, and files from a memory connection. Fails like `VACUUM INTO` when `target` already holds data. |
+| `db.serialize(schema?)`                                 | The database (or an attached schema) as a `Uint8Array` holding an SQLite file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `db.checkpoint(mode?)` (alias `db.ckpt`)                | Runs a WAL checkpoint; `mode` is `"passive"` (default), `"full"`, `"restart"` or `"truncate"`. Returns `{ busy, log, checkpointed }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `db.close()`                                            | Finalizes every statement and closes the connection. A WAL database is checkpointed and its `-wal` file removed, so native SQLite can open it afterwards. Calling it again does nothing.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `db.info.path`                                          | The path the database was opened with.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `db.info.storage`                                       | The storage driver in use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `db.info.lock`                                          | The lock in effect: `"beside"`, `"temp"`, the folder you passed, `"db"`, `"web"` (OPFS) or `"none"` (memory). `"beside"` reads `"temp"` when it fell back.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `db.info.open`                                          | Whether the connection is still open.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `db.info.transaction`                                   | Whether a transaction is open.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 `attach` and `detach` are async because opening a file in OPFS or taking an owner lock is. The `bigint` option of `db.prepare()` overrides the database's setting for that statement.
 
@@ -234,6 +238,88 @@ Parameters are positional (`stmt.run("a", 1)`) or one object of named values who
 
 Reading goes the other way: INTEGER is a `number` when it fits in the safe range and a `bigint` otherwise (always `bigint` with `bigint: true`), REAL is a `number`, TEXT a `string`, BLOB a fresh `Uint8Array`, NULL `null`. Anything else (a `Date`, a plain object in a value position) is a `TypeError`.
 
+### Kind-aware ordering
+
+For hosts that store JavaScript- or JSON-typed values, an opt-in helper orders a mixed column by kind — `null` first, then numbers, then text, then blobs. The order is deliberately SQLite's own storage-class order, with the one extension where SQLite has no opinion: a boolean ranks as its numeric value (`true` 1, `false` 0), the same conversion `json_extract` applies to a JSON `true`/`false` and the same one the binding uses, so flags stored as JSON order with the numbers.
+
+Nothing is registered and no default path changes until you register the rank function yourself:
+
+```js
+db.fn.scalar("kind_rank", sqlite.kinds.rank, { deterministic: true });
+```
+
+`kinds.rank(value)` returns one number per kind:
+
+| Value                                             | Rank |
+| ------------------------------------------------- | ---- |
+| `null`, `undefined`                               | 0    |
+| `number`, `bigint`, boolean (`true` 1, `false` 0) | 1    |
+| `string` (a JSON string, object or array is text) | 2    |
+| `Uint8Array`                                      | 3    |
+
+The rank always matches what SQLite actually stored: on a direct JavaScript call `kinds.rank(NaN)` is 1, but through SQL SQLite binds `NaN` as NULL, so `kind_rank(?)` with `NaN` is 0.
+
+Anything else is a `TypeError`, as for every other value the library handles. The recipe orders kinds first and values inside each kind:
+
+```sql
+SELECT * FROM events ORDER BY kind_rank(v), v;            -- kinds ascending
+SELECT * FROM events ORDER BY kind_rank(v) DESC, v DESC;  -- kinds descending
+SELECT * FROM events ORDER BY kind_rank(v), v DESC;       -- kinds ascending, values descending
+```
+
+On a column whose values already carry their own storage classes, `ORDER BY v` returns the same rows as the recipe — SQLite orders mixed classes natively. The helper earns its keep where the values live encoded inside JSON or text: extract them first (`ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')`), and in the mixed-direction form above, which a plain `ORDER BY` cannot express in one term. `json_extract` maps a JSON `null` to SQL NULL, a JSON `true`/`false` to 1 and 0, and a JSON object or array to text, so all of them fall on the ranks above.
+
+In a browser worker, register the function in the host's `setup(db)` hook, where the other user-defined functions go.
+
+**Three ways to run the recipe.** They return the same rows, and differ in what each row costs:
+
+- `kind_rank(v)` with `kinds.rank` registered as shown above. When the registered function is `kinds.rank` itself, the call is answered from the stored value's storage class: the value is never read into JavaScript, so the cost is the wasm-to-JavaScript call and nothing else.
+- `kind_rank(v)` with your own function that calls `kinds.rank` (a wrapper, or any other callback). Every row's value is read into JavaScript first, which for text means decoding the string, and the result is converted back.
+- `sqlite.kinds.sql(expression)`, the same ranking as plain SQL (`(CASE typeof(expression) WHEN 'null' THEN 0 WHEN 'integer' THEN 1 WHEN 'real' THEN 1 WHEN 'text' THEN 2 ELSE 3 END)`). Nothing is registered and nothing crosses into JavaScript: `` `ORDER BY ${sqlite.kinds.sql("v")}, v` ``. The expression is put into the SQL as written, so pass a column or expression you wrote, never a value from outside.
+
+**Cost.** Measured with `node scripts/bench/ordering.mjs` — 5,000 mixed rows (null, numbers, booleans, text), one full sort per sample, 15 interleaved rounds with the leg order rotated every round (Node 26.13.1, linux-x64, AMD Ryzen Threadripper 9970X, pod limit 8 CPU / 16 GiB, idle):
+
+| Leg                                                                    | Median (ms) | p95 (ms) |
+| ---------------------------------------------------------------------- | ----------- | -------- |
+| JSON column, raw text order (`ORDER BY v`, no helper)                  | 1.276       | 1.506    |
+| JSON column, native extraction order (`ORDER BY json_extract(v, '$')`) | 1.972       | 3.126    |
+| JSON column, recipe with your own wrapper function                     | 8.256       | 10.042   |
+| JSON column, recipe with `kinds.rank` registered directly              | 2.891       | 3.264    |
+| JSON column, recipe with `kinds.sql()`                                 | 2.536       | 2.687    |
+| Typed column, native (`ORDER BY v`)                                    | 1.473       | 1.783    |
+| Typed column, recipe with your own wrapper function                    | 7.287       | 9.020    |
+| Typed column, recipe with `kinds.rank` registered directly             | 1.947       | 2.243    |
+| Typed column, recipe with `kinds.sql()`                                | 1.795       | 2.617    |
+
+A second run on the same node reproduced the ratios (typed column: native 1.497, wrapper 7.757, registered `kinds.rank` 2.047, `kinds.sql()` 1.840 ms). Against native ordering of the same rows, the wrapper costs about 5x on this dataset (the per-row JavaScript call plus reading and converting the value), the registered `kinds.rank` about 1.3x on a typed column and 1.5x on JSON, and `kinds.sql()` about 1.2x and 1.3x. The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. The earlier run of this benchmark (wrapper at 2.4x native, 22.5 ms against 9.1 ms) used the same setup and was most likely taken while the machine was under load, so don't compare milliseconds between the two runs. Where the per-row cost matters, use `kinds.sql()`, or keep `ORDER BY value` on typed columns where SQLite already orders by storage class.
+
+**Indexes.** An index can carry the rank, so the sort reads the index instead of ranking every row:
+
+```sql
+CREATE INDEX events_kind ON events (kind_rank(v), v);       -- needs the function registered, and trusted_schema ON
+CREATE INDEX events_kind ON events ((CASE typeof(v) WHEN 'null' THEN 0 WHEN 'integer' THEN 1 WHEN 'real' THEN 1 WHEN 'text' THEN 2 ELSE 3 END), v);   -- the kinds.sql("v") text: works with trusted_schema OFF too
+```
+
+Ordering by the same expressions (`ORDER BY kind_rank(v), v`, or the `kinds.sql("v")` text followed by `, v`) then plans as a scan of that index with no temporary sort; the mixed-direction form (`..., v DESC`) still needs a temporary sort for its last term. An index on `kind_rank(v)` cannot be used once `PRAGMA trusted_schema = OFF` (SQLite's recommended setting for a database file you didn't write): the function isn't registered with `SQLITE_INNOCUOUS`, so creating the index fails with `unsafe use of kind_rank()`. On a database that already has the index, what happens depends on whether the function is registered on the connection. Registered, setting `trusted_schema = OFF` on a connection that has already read the schema changes nothing until SQLite reloads the schema (another connection creating a table is enough); after that reload every statement on the connection fails with `malformed database schema (<index>) - unsafe use of kind_rank()`, including statements on other tables. Not registered, the same sequence fails nothing extra: statements on other tables and plain reads of the indexed table still run, before and after the reload. The default here is `trusted_schema = ON`, where the index works. A database file with an index on `kind_rank` still opens in a connection that hasn't registered the function, and its other tables can be written. On such a connection a query that orders by `kind_rank(v)` fails at prepare with `no such function: kind_rank`, a read that names the index (`INDEXED BY events_kind`) still works, and only writes to the indexed table fail, with `unknown function: kind_rank()`. For a file other tools open, prefer the `kinds.sql()` form, which uses only built-in functions.
+
+### NUL in TEXT
+
+SQLite stores TEXT byte-length aware, so a string like `a\0b` is a legal, fully-preserved 3-byte value: native `node:sqlite` binds it, stores it, extracts it and matches on it exactly, and so does this library. Both engines agree on every case of the probe (`node scripts/bench/nul-text.mjs`, Node 26.13.1, linux-x64; engines `node:sqlite` built in, `node-sqlite3-wasm` 0.8.61 installed for the run):
+
+| Case                             | `@cldmv/sqlite-wasm` (this build) | `node:sqlite` (native) | `node-sqlite3-wasm` 0.8.61          |
+| -------------------------------- | --------------------------------- | ---------------------- | ----------------------------------- |
+| bind + select-back of `a\0b`     | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at bind  |
+| INSERT / SELECT round-trip       | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated          |
+| stored bytes via `hex()`         | `610062`                          | `610062`               | `61` — only the first byte stored   |
+| `json_extract` over `\u0000`     | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at NUL   |
+| `WHERE col = ?` with a NUL param | 1 row                             | 1 row                  | 1 row (see the next row)            |
+| `a\0b` vs `a\0c` stay distinct   | 1 row                             | 1 row                  | 2 rows — both bind as `a`, collide  |
+| keyed lookup, `TEXT PRIMARY KEY` | 4/4 hits                          | 4/4 hits               | throws — three keys collapse to `k` |
+| keyed lookup, indexed column     | 4/4 correct hits                  | 4/4 correct hits       | 2 wrong-row hits — keys collapsed   |
+| NUL composed in SQL (`char(0)`)  | `len=3 hex=610062`                | `len=3 hex=610062`     | `len=1 hex=61` — truncated at read  |
+
+node-sqlite3-wasm moves strings through C strings, so it truncates at the first NUL on both the way in (bind) and the way out (column read); the library binds with explicit byte counts, like the native engine. Two consequences worth knowing when a host's keys can contain NULs: distinct values that differ only past the NUL compare equal and overwrite or collide (a `TEXT PRIMARY KEY` insert even throws), and an equality lookup returns whichever row happens to sort first — a silent wrong-row hit, not a miss. If you must use node-sqlite3-wasm, keep NUL-carrying values in BLOBs instead. `hex()` and `length()` report what is stored, so they show the truncation rather than hide it: on the library and native, `length()` on TEXT counts characters up to the first NUL (a correctly stored `a\0b` reads back 1) and `hex()` shows the full stored bytes (`610062`); on node-sqlite3-wasm both show only `61` — the first byte that survived the bind, which is exactly the truncation the table above records.
+
 ### Transactions
 
 ```js
@@ -264,6 +350,17 @@ try {
 }
 ```
 
+A `SQLITE_BUSY` from the Node owner lock (another process has the database open) also names the holder: `thrown.owner` is `{ pid, hostname, started }` (when it was taken) and `thrown.folder` is the lock folder, so a tool that checks whether a database is in use can say who has it. With `lock: "db"` the error carries `owner` only (the row in the database), and `folder` is `undefined`.
+
+```js
+try {
+	await sqlite.open("app.db", { timeout: 0 });
+} catch (thrown) {
+	if (thrown.code === "SQLITE_BUSY" && thrown.owner)
+		console.log(`held by pid ${thrown.owner.pid} on ${thrown.owner.hostname} since ${thrown.owner.started}`);
+}
+```
+
 Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is one class across every entry, so an error thrown through `@cldmv/sqlite-wasm/worker` (where it is also `client.error`) or the Drizzle driver is an `instanceof sqlite.error` too.
 
 ### Aliases
@@ -283,12 +380,12 @@ Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is on
 
 ### Storage
 
-| `storage`          | Where                                      | Notes                                                                                       |
-| ------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `"fs"`             | Real files, through synchronous `fs` calls | Node. `fsync` on the file, and on the directory after create and delete.                    |
-| `"opfs"`           | The origin private file system             | Dedicated browser workers only. No COOP/COEP headers needed.                                |
-| `"memory"`         | A growable buffer per file name            | Any environment. The data lives for the process, so reopening the same name finds it again. |
-| `"auto"` (default) | `fs` in Node, `opfs` in a dedicated worker | Throws on a browser main thread, in shared workers and in service workers.                  |
+| `storage`          | Where                                      | Notes                                                                                                                                                                                        |
+| ------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"fs"`             | Real files, through synchronous `fs` calls | Node. `fsync` on the file; the directory is synced the way SQLite's own unix VFS does it — with a created journal's first sync, and on a delete only when SQLite asks (`synchronous=EXTRA`). |
+| `"opfs"`           | The origin private file system             | Dedicated browser workers only. No COOP/COEP headers needed.                                                                                                                                 |
+| `"memory"`         | A growable buffer per file name            | Any environment. The data lives for the process, so reopening the same name finds it again.                                                                                                  |
+| `"auto"` (default) | `fs` in Node, `opfs` in a dedicated worker | Throws on a browser main thread, in shared workers and in service workers.                                                                                                                   |
 
 The OPFS driver gets its synchronous handles before SQLite needs them: `open()` takes the database's Web Lock and opens handles for the database, its `-journal` and its `-wal`, and `attach()` does the same for the extra file. Temp files live in memory (`SQLITE_TEMP_STORE=3`). A second tab opening the same database waits up to `timeout` for the first to let go and then fails with `SQLITE_BUSY`; `timeout: 0` fails at once.
 
@@ -326,6 +423,8 @@ Node has no `fcntl` locks, so opening a database takes an owner lock that lives 
 | `"db"`               | A row in a `_cldmv_lock` table inside the database (pid, host, started) | Detects, does not prevent. Opening refuses with `SQLITE_BUSY` if the row names a live process on this host, but two processes opening in the same instant can both get through. A read-only open only checks and never writes.       |
 
 `"beside"` falls back to `"temp"` when the lock folder cannot be created (a read-only database in a folder you cannot write), so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock. `db.info.lock` reports what is in effect.
+
+The lock is a directory rather than a file for four reasons: it appears by renaming a prepared directory into place, which is atomic on every filesystem, including NFS where exclusive file creation (`O_CREAT | O_EXCL`) has known caveats; a directory is inert — nothing clobbers it the way a stray save or shell redirect clobbers a file; the holder's identity inside (`owner.json`: pid, hostname, started) makes a crashed holder recoverable instead of a permanent lockout and makes the lock readable by a human; and a nested `reap` directory serializes stale takeovers, so two takers cannot both remove the same lock. The lock costs about 0.12 ms per open+close cycle (`scripts/bench/open-close.mjs` measures it) — the price of the one-writer-per-file arbitration Node otherwise has no way to express.
 
 Native SQLite does not know about these locks. Opening the same file with native SQLite while this library has it open is not supported; opening it before or after is.
 
@@ -368,16 +467,16 @@ const db = await client.connect(new URL("./db-worker.mjs", import.meta.url), "ap
 | `setup(db)` | Runs after each open with the synchronous `database`. Register functions and collations here, since they run in the worker. A throw fails the open.                                                                                                                                |
 | `root`      | The OPFS directory databases live in; `navigator.storage.getDirectory()` by default.                                                                                                                                                                                               |
 | `locks`     | The Web Locks manager; `navigator.locks` by default. `null` relies on the exclusive sync handles alone.                                                                                                                                                                            |
-| `wait`      | Milliseconds to wait for another tab to close the database; defaults to `timeout`.                                                                                                                                                                                                 |
+| `wait`      | Milliseconds to wait for another tab to close the database, for opens that don't pass their own `wait`; defaults to `timeout`.                                                                                                                                                     |
 
-The client has the same surface as the synchronous API, with every call returning a promise: `prepare`/`prep`, `execute`/`exec`, `pragma`, `transaction`/`tx`, `attach`, `detach`, `backup`, `serialize`, `checkpoint`/`ckpt`, `close`, and `info` (`path`, `storage`, `lock`, `open`, `transaction`). Statements have `run`, `get`, `all`, `iterate` (async iterators), `raw`, `pluck`, `expand`, `bind`, `columns` and `close`.
+The client has the same surface as the synchronous API, with every call returning a promise: `prepare`/`prep`, `execute`/`exec`, `pragma`, `transaction`/`tx`, `attach`, `detach`, `backup`, `vacuum`, `serialize`, `checkpoint`/`ckpt`, `close`, and `info` (`path`, `storage`, `lock`, `open`, `transaction`). Statements have `run`, `get`, `all`, `iterate` (async iterators), `raw`, `pluck`, `expand`, `bind`, `columns` and `close`.
 
 A few things differ:
 
 - `db.fn.*` throws on the client. Register functions in the host's `setup(db)`.
 - A `transaction()` callback receives `tx`, whose `prepare`, `execute` and `pragma` join the transaction. Calls made without awaiting in between go out as one batch, and a callback that never awaits mid-way costs a single message. A transaction started inside another becomes a savepoint, so a failure there undoes only the savepoint.
 - Calls made in the same tick travel as one message, and the host runs neighbouring independent statements inside one transaction so they share a single OPFS commit. Every call still gets its own result or error.
-- `db.backup(target, { schema }?)` writes into the worker's storage, and `db.serialize()` transfers the bytes from the worker.
+- `db.backup(target, { schema, storage }?)` writes into the worker's storage unless `storage` says otherwise, `db.vacuum(target, { schema, storage }?)` does the same for a compacted copy (and is the way to run `VACUUM INTO` on OPFS, where the bare statement fails with `SQLITE_CANTOPEN`), and `db.serialize()` transfers the bytes from the worker.
 - `db.proxy(sql, params, method)` is a Drizzle `sqlite-proxy` callback over the connection.
 
 Using a database from the main thread only for tests or scratch work is fine with `storage: "memory"`, since OPFS is not available there.
@@ -534,7 +633,7 @@ All connections in a process share one module instance, which is what lets `ATTA
 
 ## Requirements
 
-- Node.js `>=20.19.0` at runtime (`engines`). The CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`.
+- Node.js `>=18.0.0` at runtime (`engines`), which covers [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android. That is the floor for `import`: the CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`, so on Node 18 load the package with `import()`. Node 18 has no global `crypto`, so the Node entry takes its random bytes from `node:crypto`. WebAssembly has to be available: it is on Android's nodejs-mobile, but not on iOS, where the JIT-less V8 has none. `npm run test:node18` loads the built `dist/` on Node 18 (see Development).
 - Working on this repository needs Node.js `>=22.22.0` (`devEngines`).
 - Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`.
 
@@ -550,7 +649,11 @@ node --conditions=sqlite-wasm-dev app.mts
 
 (The wasm itself still has to be built once.)
 
-Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
+Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run test:node18` (the built package on Node 18, fetched with `npx`), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
+
+### Running the full-filesystem test
+
+`tests/vfs/fs-enospc.test.vitest.mjs` fills a real tmpfs and checks that a refused commit is `SQLITE_FULL`, that the database is still consistent afterwards, and that it can be written again once space is freed. Mounting a tmpfs needs a user and mount namespace (`unshare -Urm`), so the test skips itself where those aren't available (most CI runners and containers that block `unshare`) and runs where they are. On a machine that allows unprivileged user namespaces, `npm test` runs it as it is. In a `k3s-test` pod, ask for the namespace: `k3s-test --userns -- 'npm ci && npm run build && node tests/run-vitest.mjs tests/vfs/fs-enospc'`, or `--userns` on the full gate.
 
 [![CodeFactor]][codefactor_url] [![OpenSSF Scorecard]][ossf_scorecard_url] [![npms.io score]][npms_url] [![npm unpacked size]][npm_size_url] [![Repo size]][repo_size_url]
 

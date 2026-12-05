@@ -21,7 +21,7 @@
  * - Across processes, a main database is owned by one process at a time. Opening it takes an owner lock: a directory
  *   `<db>.lock/` holding `owner.json` ({ pid, hostname, started }). The directory is built under a temporary name and
  *   renamed into place, so it appears atomically and always with its owner file. A lock whose pid is dead on this
- *   host is stale and gets taken over; a live owner makes the open wait up to `timeout` ms and then fail with
+ *   host is stale and gets taken over; a live owner makes the open wait up to `wait` ms (`timeout` when `wait` is not given) and then fail with
  *   SQLITE_BUSY. Node has no fcntl locks, which is why this exists; native SQLite doesn't know about it.
  * - Within the process, the lock levels SQLite asks for (shared, reserved, pending, exclusive) are tracked in JS per
  *   file, shared by every driver object, so two connections in one process arbitrate like they would on disk.
@@ -57,6 +57,7 @@ import {
 	fsyncSync,
 	ftruncateSync,
 	mkdirSync,
+	rmdirSync,
 	openSync,
 	readFileSync,
 	readSync,
@@ -79,6 +80,7 @@ import {
 	SQLITE_ACCESS_READWRITE,
 	SQLITE_BUSY,
 	SQLITE_CANTOPEN,
+	SQLITE_FULL,
 	SQLITE_IOCAP_POWERSAFE_OVERWRITE,
 	SQLITE_IOERR_DELETE_NOENT,
 	SQLITE_IOERR_SHORT_READ,
@@ -91,7 +93,10 @@ import {
 	SQLITE_OPEN_DELETEONCLOSE,
 	SQLITE_OPEN_EXCLUSIVE,
 	SQLITE_OPEN_MAIN_DB,
-	SQLITE_OPEN_READONLY
+	SQLITE_OPEN_MAIN_JOURNAL,
+	SQLITE_OPEN_READONLY,
+	SQLITE_OPEN_SUPER_JOURNAL,
+	SQLITE_OPEN_WAL
 } from "../core/constants.mts";
 import type { VfsDriver } from "../core/vfs-imports.mts";
 
@@ -104,14 +109,21 @@ const DEFAULT_TIMEOUT = 5000;
 
 /** Options for `create()`. */
 export interface options {
-	/** How long opening a database waits for another process's owner lock before SQLITE_BUSY, in ms. Default 5000. */
+	/** The busy timeout `sqlite.open()` passes; the default for `wait`. Default 5000. */
 	timeout?: number;
+	/**
+	 * How long opening a database waits for another process's owner lock before SQLITE_BUSY, in ms. `0` fails at once,
+	 * `Infinity` waits for as long as it takes. Defaults to `timeout`.
+	 */
+	wait?: number;
 }
 
 /** Options for `prepare()`; `sqlite.open()` passes its own (path, readonly and create are not used here). */
 export interface preparation {
-	/** How long to wait for another process's lock, in ms; the driver's own timeout when omitted. */
+	/** The open's busy timeout; the default for `wait`. */
 	timeout?: number;
+	/** How long to wait for another process's lock, in ms; `timeout`, else the driver's own wait, when omitted. */
+	wait?: number;
 	/** "beside" (default), "temp", "db" or a folder path. */
 	lock?: string;
 }
@@ -121,6 +133,8 @@ interface prepared {
 	kind: string;
 	directory: string | undefined;
 	count: number;
+	/** Whether the file didn't exist when the lock was first taken, so an empty one after a failure is this library's own. */
+	created: boolean;
 }
 
 /** The contents of `owner.json`. */
@@ -128,6 +142,12 @@ interface owner {
 	pid: number;
 	hostname: string;
 	started: string;
+	/** Which module instance (the process's main thread or one of its worker threads) took the lock. */
+	instance?: string;
+	/** When the holding process started, in ms since the epoch (from its uptime; the same in every thread). */
+	since?: number;
+	/** Linux only: the holding process's start time in clock ticks since boot (`/proc/<pid>/stat`, field 22). */
+	ticks?: string;
 }
 
 /** An owner lock this process holds, shared by every handle open on the same database. */
@@ -143,6 +163,14 @@ interface handle {
 	deleteOnClose: boolean;
 	/** The owner-lock directory, for a main database. */
 	lock?: string;
+	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
+	dirSync: boolean;
+}
+
+/** This host's name; constant for the process's lifetime, but not free to read (node:os reads the kernel). */
+let hostName: string | undefined;
+function host(): string {
+	return (hostName ??= hostname());
 }
 
 /** Owner locks this process holds, by lock directory. */
@@ -281,7 +309,10 @@ function readOwner(directory: string): owner | undefined {
 			Number.isSafeInteger(parsed.pid) &&
 			(parsed.pid as number) > 0 &&
 			typeof parsed.hostname === "string" &&
-			typeof parsed.started === "string"
+			typeof parsed.started === "string" &&
+			(parsed.instance === undefined || typeof parsed.instance === "string") &&
+			(parsed.since === undefined || Number.isFinite(parsed.since)) &&
+			(parsed.ticks === undefined || typeof parsed.ticks === "string")
 		) {
 			return parsed as owner;
 		}
@@ -291,21 +322,83 @@ function readOwner(directory: string): owner | undefined {
 	return undefined;
 }
 
-/** Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live. */
+/** Identifies this module instance; worker threads share the pid but each loads its own copy of this file. */
+const instance = randomBytes(8).toString("hex");
+
+/** How far apart two readings of one process's start time may be, in ms (the uptime clock isn't exact). */
+const SINCE_TOLERANCE = 500;
+
+/** Process `pid`'s start time in clock ticks since boot, where `/proc` has it (Linux); undefined elsewhere. */
+function startTicks(pid: number): string | undefined {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// The process name (field 2) sits in parentheses and may hold spaces or parentheses itself: parse after the last ")".
+		// What follows starts at field 3, so field 22 is the 20th entry.
+		const ticks = stat
+			.slice(stat.lastIndexOf(")") + 1)
+			.trim()
+			.split(/\s+/)[19];
+		return ticks !== undefined && /^\d+$/.test(ticks) ? ticks : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** This process's start time in ms since the epoch, worked out once from its uptime (equal in every thread). */
+let processSince: number | undefined;
+function since(): number {
+	return (processSince ??= Math.round(Date.now() - process.uptime() * 1000));
+}
+
+/** This process's Linux start ticks, read once. `null` when `/proc` doesn't have them. */
+let processTicks: string | null | undefined;
+function ticks(): string | undefined {
+	processTicks ??= startTicks(process.pid) ?? null;
+	return processTicks ?? undefined;
+}
+
+/** Whether this process holds the lock `record` describes, under any key (one database can be reached through several paths). */
+function holds(record: owner): boolean {
+	for (const entry of owners.values()) if (same(entry.record, record)) return true;
+	return false;
+}
+
+/**
+ * Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live.
+ * On this host a record that names this very process is stale only when this process doesn't hold it and it was written
+ * by another run: the owner crashed and this process (often pid 1 in a container) took its pid. A record this module
+ * instance wrote and still holds, under whatever path, is live. Worker threads share the pid, so a record with another
+ * instance id is told apart by the process start time, which needs `/proc`; where it can't be read, the record stays
+ * live. Records without the newer fields are judged by the pid alone.
+ */
 function alive(record: owner): boolean {
-	if (record.hostname !== hostname()) return true;
+	if (record.hostname !== host()) return true;
+	if (record.pid === process.pid) {
+		if (record.instance === undefined) return true;
+		if (record.instance === instance) return holds(record);
+		const mine = ticks();
+		if (record.ticks === undefined || mine === undefined) return true;
+		if (record.ticks !== mine) return false;
+		return record.since === undefined || Math.abs(record.since - since()) <= SINCE_TOLERANCE;
+	}
 	try {
 		process.kill(record.pid, 0);
-		return true;
 	} catch (error) {
 		// EPERM: the process exists but belongs to another user.
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
+	// The pid is in use; a different start time means the pid was reused and the owner is gone. Where the start time
+	// can't be read, a live pid stays live.
+	if (record.ticks !== undefined) {
+		const now = startTicks(record.pid);
+		if (now !== undefined && now !== record.ticks) return false;
+	}
+	return true;
 }
 
 /** Whether two owner records (either possibly missing) describe the same lock. */
 function same(a: owner | undefined, b: owner | undefined): boolean {
-	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started;
+	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.instance === b?.instance;
 }
 
 /** Removes a lock directory: renamed away first, so its path is free at once, then deleted. */
@@ -318,7 +411,14 @@ function remove(directory: string, root: string): void {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
 	}
-	rmSync(grave, { recursive: true, force: true });
+	// The grave holds one file (owner.json) and, while a stale lock was being taken over, a `reap` directory with
+	// one of its own; removing those directly spares the recursive removal's directory reads.
+	try {
+		unlinkSync(join(grave, "owner.json"));
+		rmdirSync(grave);
+	} catch {
+		rmSync(grave, { recursive: true, force: true });
+	}
 }
 
 /**
@@ -369,7 +469,10 @@ function hold(directory: string, record: owner): void {
 
 /** A fresh owner record for this process. */
 function self(): owner {
-	return { pid: process.pid, hostname: hostname(), started: new Date().toISOString() };
+	const record: owner = { pid: process.pid, hostname: host(), started: new Date().toISOString(), instance, since: since() };
+	const own = ticks();
+	if (own !== undefined) record.ticks = own;
+	return record;
 }
 
 /** One attempt at `directory` until it is either ours or held by a live owner. */
@@ -451,7 +554,12 @@ function release(directory: string, all = false): void {
 
 /** The error for a database whose lock another live process kept for the whole timeout. */
 function busy(path: string, directory: string): error {
-	return new error(`database "${path}" is locked by another process (lock folder ${directory})`, SQLITE_BUSY);
+	// The holder as the lock folder names it now; none when it let go in the meantime.
+	const holder = readOwner(directory);
+	return new error(`database "${path}" is locked by another process (lock folder ${directory})`, SQLITE_BUSY, undefined, {
+		folder: directory,
+		...(holder === undefined ? {} : { owner: { pid: holder.pid, hostname: holder.hostname, started: holder.started } })
+	});
 }
 
 /** The lock-level table for `path`. */
@@ -466,11 +574,11 @@ function table(path: string): Map<number, number> {
 
 /** Driver for real files on disk. */
 export class driver implements VfsDriver {
-	readonly #timeout: number;
+	readonly #wait: number;
 	readonly #handles = new Map<number, handle>();
 
-	constructor(timeout: number) {
-		this.#timeout = timeout;
+	constructor(wait: number) {
+		this.#wait = wait;
 	}
 
 	#handle(fileId: number): handle {
@@ -481,7 +589,7 @@ export class driver implements VfsDriver {
 
 	/**
 	 * Takes the owner lock of the kind `settings.lock` asks for and returns the name SQLite opens (the resolved path).
-	 * Waits for another process up to `settings.timeout`, then fails with SQLITE_BUSY.
+	 * Waits for another process up to `settings.wait` (default `settings.timeout`), then fails with SQLITE_BUSY.
 	 */
 	async prepare(path: string, settings: preparation = {}): Promise<string> {
 		const name = resolve(path);
@@ -501,7 +609,7 @@ export class driver implements VfsDriver {
 			existing.count++;
 			return name;
 		}
-		const timeout = settings.timeout ?? this.#timeout;
+		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
 		const requested = settings.lock ?? "beside";
 		let kind = requested;
 		let directory: string | undefined;
@@ -526,14 +634,20 @@ export class driver implements VfsDriver {
 				if (!(await enter(directory, timeout, kind === "temp" ? PRIVATE : SHARED))) throw busy(name, directory);
 			}
 		}
-		preparations.set(name, { kind, directory, count: 1 });
+		preparations.set(name, { kind, directory, count: 1, created: statSync(name, { throwIfNoEntry: false }) === undefined });
 		return name;
 	}
 
 	/** Drops what `prepare()` took for `name`. */
-	release(name: string): void {
+	release(name: string, discard = false): void {
 		const entry = preparations.get(name);
 		if (!entry) return;
+		// Only the last claim on a file this library created may remove it, and only while still empty: a file the caller
+		// made is theirs to keep.
+		if (discard && entry.created && entry.count === 1) {
+			const stats = statSync(name, { throwIfNoEntry: false });
+			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
+		}
 		if (entry.directory !== undefined) release(entry.directory);
 		if (--entry.count === 0) preparations.delete(name);
 	}
@@ -561,12 +675,16 @@ export class driver implements VfsDriver {
 		}
 		if (opened === undefined) return SQLITE_CANTOPEN;
 		const { fd, created } = opened;
-		const entry: handle = { fd, path, deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0 };
+		const entry: handle = { fd, path, deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0, dirSync: false };
 		try {
-			if (created && !entry.deleteOnClose) syncDirectory(dirname(path));
+			// A newly created journal's directory entry becomes durable with the journal's first sync — the one-time
+			// DIRSYNC of SQLite's unix VFS (os_unix.c). Until SQLite syncs, nothing makes a directory entry durable:
+			// at synchronous=OFF the pager never syncs, and the file may not survive a crash, exactly as upstream.
+			entry.dirSync =
+				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
-				const lock = acquire(path, this.#timeout);
+				const lock = acquire(path, this.#wait);
 				if (lock === undefined) {
 					closeSync(fd);
 					return SQLITE_BUSY;
@@ -582,7 +700,7 @@ export class driver implements VfsDriver {
 		return SQLITE_OK;
 	}
 
-	delete(name: string): number {
+	delete(name: string, syncDir: boolean): number {
 		const path = resolve(name);
 		try {
 			unlinkSync(path);
@@ -590,17 +708,23 @@ export class driver implements VfsDriver {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return SQLITE_IOERR_DELETE_NOENT;
 			throw error;
 		}
-		syncDirectory(dirname(path));
+		// SQLite asks for this sync itself: the pager passes syncDir at `synchronous=EXTRA` (pager.c), and at
+		// OFF..FULL it doesn't, so a committed journal's removal costs no directory fsync.
+		if (syncDir) syncDirectory(dirname(path));
 		return SQLITE_OK;
 	}
 
 	access(name: string, flags: number): boolean {
 		const path = resolve(name);
 		if (flags === SQLITE_ACCESS_EXISTS) {
-			// As in SQLite's unix VFS: an empty regular file counts as missing (a truncated journal is not hot).
+			// As in SQLite's unix VFS: an empty regular file counts as missing (a truncated journal is not hot), and
+			// any stat failure counts as missing too — a path inside a directory the process cannot traverse throws
+			// EACCES and a symlink loop ELOOP even with throwIfNoEntry, and both mean "not there", not an I/O error.
+			// throwIfNoEntry keeps the common miss (the journal is not there) off the exception path: this check
+			// runs for every write transaction, and a thrown-and-caught ENOENT costs more than the stat itself.
 			try {
-				const stats = statSync(path);
-				return !stats.isFile() || stats.size > 0;
+				const stats = statSync(path, { throwIfNoEntry: false });
+				return stats !== undefined && (!stats.isFile() || stats.size > 0);
 			} catch {
 				return false;
 			}
@@ -633,7 +757,18 @@ export class driver implements VfsDriver {
 	write(fileId: number, data: Uint8Array, offset: number): number {
 		const { fd } = this.#handle(fileId);
 		let done = 0;
-		while (done < data.length) done += writeSync(fd, data, done, data.length - done, offset + done);
+		while (done < data.length) {
+			let written: number;
+			try {
+				written = writeSync(fd, data, done, data.length - done, offset + done);
+			} catch (error) {
+				// A write that fails because the disk is full is not an I/O error: SQLite's unix VFS maps it to
+				// SQLITE_FULL (os_unix.c: a write failing with ENOSPC is a full disk, everything else is IOERR_WRITE).
+				if ((error as NodeJS.ErrnoException).code === "ENOSPC") return SQLITE_FULL;
+				throw error;
+			}
+			done += written;
+		}
 		return SQLITE_OK;
 	}
 
@@ -643,9 +778,15 @@ export class driver implements VfsDriver {
 	}
 
 	sync(fileId: number, flags: number): number {
-		const { fd } = this.#handle(fileId);
-		if (flags & SQLITE_SYNC_DATAONLY) fdatasyncSync(fd);
-		else fsyncSync(fd);
+		const entry = this.#handle(fileId);
+		if (flags & SQLITE_SYNC_DATAONLY) fdatasyncSync(entry.fd);
+		else fsyncSync(entry.fd);
+		// A created journal's directory entry becomes durable with the journal's first sync, once — the DIRSYNC of
+		// SQLite's unix VFS: from here on the journal (and the database beside it) survives a crash.
+		if (entry.dirSync) {
+			entry.dirSync = false;
+			syncDirectory(dirname(entry.path));
+		}
 		return SQLITE_OK;
 	}
 
@@ -708,8 +849,8 @@ export class driver implements VfsDriver {
 
 /**
  * Creates a driver for real files. One driver can serve any number of connections; locks are tracked per process.
- * @param settings  `timeout`: how long an open waits for another process's owner lock (ms, default 5000)
+ * @param settings  `wait` (default `timeout`, else 5000): how long an open waits for another process's owner lock (ms)
  */
 export function create(settings: options = {}): driver {
-	return new driver(settings.timeout ?? DEFAULT_TIMEOUT);
+	return new driver(settings.wait ?? settings.timeout ?? DEFAULT_TIMEOUT);
 }

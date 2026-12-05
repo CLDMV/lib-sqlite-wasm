@@ -23,7 +23,7 @@
 import { SQLITE_MISUSE } from "../core/constants.mts";
 import { bind, columnNames, type Connection, handle, type StatementState, step } from "./connection.mts";
 import { error } from "./error.mts";
-import { columnValue, integer, type value } from "./values.mts";
+import { bindPlanOf, columnValue, integer, type bindPlan, type value } from "./values.mts";
 
 /** A row as an object keyed by column name. */
 export type row = Record<string, value>;
@@ -111,7 +111,11 @@ export class statement {
 	readonly #bigint: boolean;
 	#bound = false;
 	#iterating = false;
+	/** The statement's bind plan, built on the first execution and kept for every one after it. */
+	#plan: bindPlan | undefined;
 	readonly #names: string[];
+	/** Each column's name and source table (NESTED rows group by the table); fixed by the statement, read once. */
+	readonly #columns: { name: string; table: string }[];
 
 	/** Rows as positional arrays. */
 	readonly raw: raw;
@@ -129,6 +133,10 @@ export class statement {
 		this.#state = { pointer };
 		this.#bigint = bigint;
 		this.#names = columnNames(connection, pointer);
+		this.#columns = this.#names.map((name, i) => ({
+			name,
+			table: memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$"
+		}));
 		connection.statements.add(this.#state);
 		registry.register(this, { connection, state: this.#state }, this.#state);
 
@@ -168,7 +176,12 @@ export class statement {
 		this.#connection.runtime.instance.exports.sqlite3_reset(pointer);
 		if (this.#bound) {
 			if (parameters.length > 0) throw new TypeError("sqlite-wasm: the statement's parameters were fixed with bind()");
-		} else bind(this.#connection, pointer, parameters, this.info.sql);
+		} else {
+			// The plan is a property of the statement: reading every parameter's name from wasm on every execution
+			// costs more than the bind itself.
+			this.#plan ??= bindPlanOf(this.#connection.runtime.instance, pointer);
+			bind(this.#connection, pointer, parameters, this.info.sql, this.#plan);
+		}
 		return pointer;
 	}
 
@@ -181,24 +194,32 @@ export class statement {
 	#row(pointer: number, shape: Shape): unknown {
 		const instance = this.#connection.runtime.instance;
 		const names = this.#names;
-		const read = (i: number) => columnValue(instance, pointer, i, this.#bigint);
+		const bigint = this.#bigint;
 		switch (shape) {
 			case FIRST:
-				return read(0);
-			case ARRAY:
-				return names.map((_, i) => read(i));
+				return columnValue(instance, pointer, 0, bigint);
+			case ARRAY: {
+				const row: value[] = new Array(names.length);
+				for (let i = 0; i < names.length; i++) row[i] = columnValue(instance, pointer, i, bigint);
+				return row;
+			}
 			case NESTED: {
-				const { exports, memory } = instance;
+				// The source table of a column is fixed by the statement, so the names are read once at prepare.
 				const nested: Record<string, row> = {};
-				names.forEach((name, i) => {
-					const table = memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$";
-					(nested[table] ??= {})[name] = read(i);
-				});
+				let at = 0;
+				for (const column of this.#columns) {
+					(nested[column.table] ??= {})[column.name] = columnValue(instance, pointer, at, bigint);
+					at++;
+				}
 				return nested;
 			}
 			default: {
 				const object: row = {};
-				names.forEach((name, i) => (object[name] = read(i)));
+				let at = 0;
+				for (const name of names) {
+					object[name] = columnValue(instance, pointer, at, bigint);
+					at++;
+				}
 				return object;
 			}
 		}
