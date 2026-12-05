@@ -2,7 +2,7 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/api/wait.test.vitest.mjs
- *	@Date: 2026-11-25T01:49:24-08:00 (1795600164)
+ *	@Date: 2026-12-04T22:48:20-08:00 (1796453300)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
