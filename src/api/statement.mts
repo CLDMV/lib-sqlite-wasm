@@ -112,6 +112,8 @@ export class statement {
 	#bound = false;
 	#iterating = false;
 	readonly #names: string[];
+	/** Each column's name and source table (NESTED rows group by the table); fixed by the statement, read once. */
+	readonly #columns: { name: string; table: string }[];
 
 	/** Rows as positional arrays. */
 	readonly raw: raw;
@@ -129,6 +131,10 @@ export class statement {
 		this.#state = { pointer };
 		this.#bigint = bigint;
 		this.#names = columnNames(connection, pointer);
+		this.#columns = this.#names.map((name, i) => ({
+			name,
+			table: memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$"
+		}));
 		connection.statements.add(this.#state);
 		registry.register(this, { connection, state: this.#state }, this.#state);
 
@@ -181,24 +187,32 @@ export class statement {
 	#row(pointer: number, shape: Shape): unknown {
 		const instance = this.#connection.runtime.instance;
 		const names = this.#names;
-		const read = (i: number) => columnValue(instance, pointer, i, this.#bigint);
+		const bigint = this.#bigint;
 		switch (shape) {
 			case FIRST:
-				return read(0);
-			case ARRAY:
-				return names.map((_, i) => read(i));
+				return columnValue(instance, pointer, 0, bigint);
+			case ARRAY: {
+				const row: value[] = new Array(names.length);
+				for (let i = 0; i < names.length; i++) row[i] = columnValue(instance, pointer, i, bigint);
+				return row;
+			}
 			case NESTED: {
-				const { exports, memory } = instance;
+				// The source table of a column is fixed by the statement, so the names are read once at prepare.
 				const nested: Record<string, row> = {};
-				names.forEach((name, i) => {
-					const table = memory.readCString(exports.sqlite3_column_table_name(pointer, i)) ?? "$";
-					(nested[table] ??= {})[name] = read(i);
-				});
+				let at = 0;
+				for (const column of this.#columns) {
+					(nested[column.table] ??= {})[column.name] = columnValue(instance, pointer, at, bigint);
+					at++;
+				}
 				return nested;
 			}
 			default: {
 				const object: row = {};
-				names.forEach((name, i) => (object[name] = read(i)));
+				let at = 0;
+				for (const name of names) {
+					object[name] = columnValue(instance, pointer, at, bigint);
+					at++;
+				}
 				return object;
 			}
 		}

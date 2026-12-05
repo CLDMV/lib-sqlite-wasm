@@ -185,52 +185,30 @@ export function bindAll(instance: SqliteInstance, stmt: number, parameters: read
 	return SQLITE_OK;
 }
 
-/** Accessors for one value (a result column or a function argument). */
-interface Source {
-	type(): number;
-	int64(): bigint;
-	double(): number;
-	text(): number;
-	blob(): number;
-	bytes(): number;
-}
-
-/** Reads one value through `source`. */
-function read(instance: SqliteInstance, source: Source, bigint: boolean): value {
-	switch (source.type()) {
+/** Reads one value through the `sqlite3_column_*` family for the current row of `stmt`. */
+function readColumn(instance: SqliteInstance, exports: SqliteInstance["exports"], stmt: number, index: number, bigint: boolean): value {
+	switch (exports.sqlite3_column_type(stmt, index)) {
 		case SQLITE_INTEGER:
-			return integer(source.int64(), bigint);
+			return integer(exports.sqlite3_column_int64(stmt, index), bigint);
 		case SQLITE_FLOAT:
-			return source.double();
+			return exports.sqlite3_column_double(stmt, index);
 		case SQLITE_NULL:
 			return null;
 		case SQLITE_BLOB: {
 			// The pointer first, then the length (sqlite.org/c3ref/column_blob.html); an empty blob has a NULL pointer.
-			const at = source.blob();
-			return instance.memory.bytes().slice(at, at + source.bytes());
+			const at = exports.sqlite3_column_blob(stmt, index);
+			return instance.memory.bytes().slice(at, at + exports.sqlite3_column_bytes(stmt, index));
 		}
 		default: {
-			const at = source.text();
-			return instance.memory.readUtf8(at, source.bytes());
+			const at = exports.sqlite3_column_text(stmt, index);
+			return instance.memory.readUtf8(at, exports.sqlite3_column_bytes(stmt, index));
 		}
 	}
 }
 
 /** Column `index` of the current row of `stmt`. */
 export function columnValue(instance: SqliteInstance, stmt: number, index: number, bigint: boolean): value {
-	const { exports } = instance;
-	return read(
-		instance,
-		{
-			type: () => exports.sqlite3_column_type(stmt, index),
-			int64: () => exports.sqlite3_column_int64(stmt, index),
-			double: () => exports.sqlite3_column_double(stmt, index),
-			text: () => exports.sqlite3_column_text(stmt, index),
-			blob: () => exports.sqlite3_column_blob(stmt, index),
-			bytes: () => exports.sqlite3_column_bytes(stmt, index)
-		},
-		bigint
-	);
+	return readColumn(instance, instance.exports, stmt, index, bigint);
 }
 
 /** The `argc` arguments at `argv` of a user function call. */
@@ -239,20 +217,26 @@ export function argumentValues(instance: SqliteInstance, argc: number, argv: num
 	const values: value[] = [];
 	for (let i = 0; i < argc; i++) {
 		const handle = memory.view().getUint32(argv + i * 4, true);
-		values.push(
-			read(
-				instance,
-				{
-					type: () => exports.sqlite3_value_type(handle),
-					int64: () => exports.sqlite3_value_int64(handle),
-					double: () => exports.sqlite3_value_double(handle),
-					text: () => exports.sqlite3_value_text(handle),
-					blob: () => exports.sqlite3_value_blob(handle),
-					bytes: () => exports.sqlite3_value_bytes(handle)
-				},
-				bigint
-			)
-		);
+		switch (exports.sqlite3_value_type(handle)) {
+			case SQLITE_INTEGER:
+				values.push(integer(exports.sqlite3_value_int64(handle), bigint));
+				break;
+			case SQLITE_FLOAT:
+				values.push(exports.sqlite3_value_double(handle));
+				break;
+			case SQLITE_NULL:
+				values.push(null);
+				break;
+			case SQLITE_BLOB: {
+				const at = exports.sqlite3_value_blob(handle);
+				values.push(instance.memory.bytes().slice(at, at + exports.sqlite3_value_bytes(handle)));
+				break;
+			}
+			default: {
+				const at = exports.sqlite3_value_text(handle);
+				values.push(instance.memory.readUtf8(at, exports.sqlite3_value_bytes(handle)));
+			}
+		}
 	}
 	return values;
 }

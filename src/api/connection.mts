@@ -203,7 +203,11 @@ export function query(connection: Connection, sql: string, parameters: readonly 
 		const rows: Record<string, value>[] = [];
 		while (step(connection, stmt, sql)) {
 			const row: Record<string, value> = {};
-			names.forEach((name, i) => (row[name] = columnValue(connection.runtime.instance, stmt, i, connection.bigint)));
+			let at = 0;
+			for (const name of names) {
+				row[name] = columnValue(connection.runtime.instance, stmt, at, connection.bigint);
+				at++;
+			}
 			rows.push(row);
 		}
 		return rows;
