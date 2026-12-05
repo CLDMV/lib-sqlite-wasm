@@ -65,8 +65,14 @@ export interface options {
 	sync?: sync;
 	/** Enforce foreign keys; default true. */
 	foreign?: boolean;
-	/** How long to wait for a lock, in milliseconds; default 5000. */
+	/** How long to wait for a lock, in milliseconds; default 5000. Also the SQLite busy timeout. */
 	timeout?: number;
+	/**
+	 * How long to wait for another process (Node) or tab (browser) to let go of the database, in milliseconds. `0` fails
+	 * at once, `Infinity` waits for as long as it takes. Defaults to `timeout`; the SQLite busy timeout between
+	 * connections stays `timeout` either way.
+	 */
+	wait?: number;
 	/** Return every INTEGER as a bigint; default false (only integers outside ±2^53 are bigints). */
 	bigint?: boolean;
 	/**
@@ -90,6 +96,8 @@ export interface Settings {
 	sync: sync;
 	foreign: boolean;
 	timeout: number;
+	/** The owner-lock wait; the connection's `timeout` is used when absent. */
+	wait?: number;
 	bigint: boolean;
 	lock: string;
 }
@@ -125,6 +133,7 @@ export function settings(path: unknown, options: unknown): Settings {
 		sync = "normal",
 		foreign = true,
 		timeout = 5000,
+		wait,
 		bigint = false,
 		lock = "beside"
 	} = options as options;
@@ -135,8 +144,26 @@ export function settings(path: unknown, options: unknown): Settings {
 	if (!JOURNALS.includes(journal)) throw new TypeError(`sqlite-wasm: journal must be one of ${JOURNALS.join(", ")}`);
 	if (!SYNCS.includes(sync)) throw new TypeError(`sqlite-wasm: sync must be one of ${SYNCS.join(", ")}`);
 	if (!Number.isSafeInteger(timeout) || timeout < 0) throw new TypeError("sqlite-wasm: timeout must be a non-negative integer");
+	if (
+		wait !== undefined &&
+		(typeof wait !== "number" || Number.isNaN(wait) || wait < 0 || (wait !== Infinity && !Number.isSafeInteger(wait)))
+	) {
+		throw new TypeError("sqlite-wasm: wait must be a non-negative integer or Infinity");
+	}
 	if (typeof lock !== "string" || lock === "") throw new TypeError('sqlite-wasm: lock must be "beside", "temp", "db" or a folder path');
-	return { storage: resolveStorage(path, storage), readonly, create: create && !readonly, journal, sync, foreign, timeout, bigint, lock };
+	const resolved: Settings = {
+		storage: resolveStorage(path, storage),
+		readonly,
+		create: create && !readonly,
+		journal,
+		sync,
+		foreign,
+		timeout,
+		bigint,
+		lock
+	};
+	if (wait !== undefined) resolved.wait = wait;
+	return resolved;
 }
 
 /** Applies the connection settings (see the file overview for the order). */
@@ -203,6 +230,8 @@ export async function connect(path: string, resolved: Settings, extra: Record<st
 		readonly: resolved.readonly,
 		create: resolved.create,
 		timeout: resolved.timeout,
+		// Per open: a `wait` given here wins over the host's default for the OPFS driver.
+		...(resolved.wait === undefined ? {} : { wait: resolved.wait }),
 		lock: resolved.lock
 	});
 	const release = claimed.release;
@@ -231,6 +260,7 @@ export async function connect(path: string, resolved: Settings, extra: Record<st
 		readonly: resolved.readonly,
 		create: resolved.create,
 		timeout: resolved.timeout,
+		wait: resolved.wait,
 		journal: resolved.journal,
 		bigint: resolved.bigint,
 		requested: resolved.lock,
@@ -265,7 +295,7 @@ const processes = (): Promise<{ host: string; alive(pid: number): boolean }> => 
 
 /**
  * The "db" lock: a row in `_cldmv_lock` naming the process that has the database open. Opening refuses with
- * SQLITE_BUSY (after waiting up to `timeout`) while a row names another live process on this host. A writable open
+ * SQLITE_BUSY (after waiting up to `wait`, which defaults to `timeout`) while a row names another live process on this host. A writable open
  * then removes the stale rows (dead processes, other hosts) and adds its own, which close removes again; a read-only
  * open only checks. Other connections of this process don't count as a second process. This detects a second
  * process; two processes opening at the same instant can both get through.
@@ -279,7 +309,7 @@ async function check(connection: Connection): Promise<void> {
 		const rows = query(connection, `SELECT pid, host FROM ${LOCK_TABLE}`) as { pid: number; host: string }[];
 		return rows.filter((each) => each.host === host && each.pid !== process.pid && alive(each.pid));
 	};
-	const deadline = Date.now() + connection.timeout;
+	const deadline = Date.now() + (connection.wait ?? connection.timeout);
 	for (let live = others(); live.length > 0; live = others()) {
 		if (Date.now() >= deadline) {
 			const [first] = live as [{ pid: number; host: string }];

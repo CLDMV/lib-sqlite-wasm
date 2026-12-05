@@ -57,6 +57,8 @@ export interface settings {
 	readonly?: boolean;
 	create?: boolean;
 	timeout?: number;
+	/** How long to wait for another tab to close the database, in ms (`Infinity` waits as long as it takes); `timeout` when absent. */
+	wait?: number;
 	bigint?: boolean;
 }
 

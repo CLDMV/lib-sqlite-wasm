@@ -45,6 +45,8 @@ export interface DriverOptions {
 	create: boolean;
 	/** Busy timeout in milliseconds; also how long opening waits for another process or tab to let go. */
 	timeout: number;
+	/** How long opening waits for another process or tab to let go, in ms; `timeout` when absent. */
+	wait?: number;
 	/** The cross-process lock: "beside", "temp", "db" or a folder path (node-fs only; other drivers ignore it). */
 	lock: string;
 }
