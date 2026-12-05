@@ -199,7 +199,7 @@ describe("database", () => {
 		expect(copy.prepare("select x from t").pluck.get()).toBe("copied");
 		copy.close();
 
-		await db.attach(unique(), "side");
+		await db.attach(unique(), "side", { storage: "memory" });
 		db.execute("create table side.s (y); insert into side.s values ('side')");
 		const sideCopy = unique("side-backup");
 		await db.backup(sideCopy, { schema: "side", storage: "memory" });
