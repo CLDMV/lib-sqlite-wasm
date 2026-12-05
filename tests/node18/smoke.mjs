@@ -2,7 +2,7 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/node18/smoke.mjs
- *	@Date: 2026-11-25T01:49:24-08:00 (1795600164)
+ *	@Date: 2026-12-04T23:12:19-08:00 (1796454739)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
@@ -20,9 +20,11 @@
  * entry (the CommonJS entry needs `require(esm)`, Node 20.19 or later).
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import sqlite from "../../dist/index.mjs";
 
 const directory = mkdtempSync(join(tmpdir(), "sqlite-wasm-node18-"));
@@ -63,8 +65,19 @@ try {
 
 	// A second process can't take the lock while it is held (the owner lock needs only fs).
 	const held = await sqlite.open(path);
-	await assert.rejects(sqlite.open(path, { timeout: 0 }), { code: "SQLITE_BUSY" });
+	const other = spawnSync(process.execPath, [fileURLToPath(new URL("./lock-child.mjs", import.meta.url)), path], { encoding: "utf8" });
+	assert.equal(other.status, 0, other.stderr);
+	const outcome = JSON.parse(other.stdout.trim());
+	assert.equal(outcome.code, "SQLITE_BUSY");
+	assert.match(outcome.message, /is locked by another process/);
 	await held.close();
+	// Once the first process lets go, another one gets in.
+	assert.deepEqual(
+		JSON.parse(
+			spawnSync(process.execPath, [fileURLToPath(new URL("./lock-child.mjs", import.meta.url)), path], { encoding: "utf8" }).stdout.trim()
+		),
+		{ opened: true }
+	);
 	await memory.close();
 	console.log(`node18 smoke ok on ${process.version}`);
 } finally {
