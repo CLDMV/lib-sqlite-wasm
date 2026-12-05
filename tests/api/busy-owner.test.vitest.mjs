@@ -23,6 +23,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { child } from "../vfs/fs-helpers.mjs";
+import { hashed, temporaryLocks } from "../../src/vfs/fs.mts";
 import { rejected, sqlite } from "./helpers.mjs";
 
 const LOCK_CHILD = new URL("./lock-child.mjs", import.meta.url).pathname;
@@ -35,6 +36,14 @@ afterEach(async () => {
 	}
 	for (const directory of made.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
+
+/** Starts lock-child.mjs holding `path` with `lock`; resolves once it has the database open. */
+async function holding(path, lock) {
+	const proc = spawn(process.execPath, [LOCK_CHILD, path, lock], { stdio: ["pipe", "pipe", "inherit"] });
+	procs.push({ proc, exited: new Promise((resolve) => proc.on("exit", resolve)) });
+	await new Promise((resolve) => proc.stdout.once("data", resolve));
+	return proc;
+}
 
 const folder = () => {
 	const directory = mkdtempSync(join(tmpdir(), "sqlite-wasm-busy-"));
@@ -64,6 +73,25 @@ describe("SQLITE_BUSY from the owner lock", () => {
 		const failure = await rejected(sqlite.open(path, { timeout: 0, journal: "delete", lock: "beside" }));
 		expect(failure.folder).toBe(`${path}.lock`);
 		expect(failure.owner.pid).toBe(holder.proc.pid);
+	});
+
+	it('names the lock folder of a "temp" lock, which is not beside the database', async () => {
+		const path = join(folder(), "t.db");
+		const proc = await holding(path, "temp");
+		const failure = await rejected(sqlite.open(path, { lock: "temp", timeout: 0, journal: "delete" }));
+		expect(failure).toMatchObject({ code: "SQLITE_BUSY", folder: hashed(temporaryLocks(), path) });
+		expect(failure.folder).not.toBe(`${path}.lock`);
+		expect(failure.owner).toEqual({ pid: proc.pid, hostname: hostname(), started: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+	});
+
+	it("names the lock folder of a lock kept in a folder of your own", async () => {
+		const dir = folder();
+		const path = join(dir, "f.db");
+		const locks = join(dir, "locks");
+		const proc = await holding(path, locks);
+		const failure = await rejected(sqlite.open(path, { lock: locks, timeout: 0, journal: "delete" }));
+		expect(failure).toMatchObject({ code: "SQLITE_BUSY", folder: hashed(locks, path) });
+		expect(failure.owner).toMatchObject({ pid: proc.pid, hostname: hostname() });
 	});
 
 	it("is undefined on errors that aren't a lock", async () => {
