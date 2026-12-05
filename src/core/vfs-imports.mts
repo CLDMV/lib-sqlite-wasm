@@ -37,6 +37,7 @@ import {
 	SQLITE_OK
 } from "./constants.mts";
 import type { WasmMemory } from "./memory.mts";
+import { fillRandom } from "./random.mts";
 
 /**
  * A storage driver. Every method is synchronous and returns an SQLite result code unless noted. File ids are unique
@@ -185,7 +186,7 @@ export function createVfsImports(
 			const target = memory()
 				.bytes()
 				.subarray(out, out + count);
-			for (let at = 0; at < count; at += RANDOM_CHUNK) crypto.getRandomValues(target.subarray(at, at + RANDOM_CHUNK));
+			for (let at = 0; at < count; at += RANDOM_CHUNK) fillRandom(target.subarray(at, at + RANDOM_CHUNK));
 			return count;
 		},
 		vfs_current_time_ms: (out) => {
