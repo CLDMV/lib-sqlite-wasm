@@ -16,7 +16,7 @@
 /**
  * @fileoverview `database`: an open connection. Create one with `sqlite.open()`.
  */
-import { SQLITE_DONE, SQLITE_ERROR, SQLITE_NOMEM } from "../core/constants.mts";
+import { SQLITE_CANTOPEN, SQLITE_DONE, SQLITE_ERROR, SQLITE_NOMEM } from "../core/constants.mts";
 import { type Connection, execute, failure, handle, inTransaction, prepareOne, query } from "./connection.mts";
 import { error } from "./error.mts";
 import { type fn, functions } from "./functions.mts";
@@ -112,6 +112,36 @@ function text(input: unknown, what: string): string {
 	return input;
 }
 
+/**
+ * ATTACH with exclusive locking, for a WAL target a normal-mode connection can't open. Only an unqualified
+ * `PRAGMA locking_mode` sets the mode a later ATTACH starts with, and it also changes every schema already attached, so
+ * their modes are read first and put back after; a WAL target keeps its heap-memory WAL index and stays exclusive. One
+ * read on each of those schemas then drops any lock the switch left behind (`settle` does the same for the new schema).
+ */
+function attachExclusive(connection: Connection, name: string, schema: string, attached: () => void): void {
+	const before = query(connection, "SELECT name FROM pragma_database_list").map((row) => {
+		const own = identifier((row as { name: string }).name);
+		return { own, mode: (query(connection, `PRAGMA ${own}.locking_mode`)[0] as { locking_mode: string }).locking_mode };
+	});
+	try {
+		query(connection, "PRAGMA locking_mode = EXCLUSIVE");
+		query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+		attached();
+	} finally {
+		query(connection, "PRAGMA locking_mode = NORMAL");
+		for (const { own, mode } of before) query(connection, `PRAGMA ${own}.locking_mode = ${mode}`);
+		for (const { own } of before) query(connection, `SELECT 1 FROM ${own}.sqlite_schema LIMIT 1`);
+	}
+}
+
+/** The new schema after an exclusive ATTACH: a WAL database stays exclusive, any other goes back to normal; one read drops stray locks. */
+function settle(connection: Connection, schema: string): void {
+	const own = identifier(schema);
+	const { journal_mode: mode } = query(connection, `PRAGMA ${own}.journal_mode`)[0] as { journal_mode: string };
+	if (mode !== "wal") query(connection, `PRAGMA ${own}.locking_mode = NORMAL`);
+	query(connection, `SELECT 1 FROM ${own}.sqlite_schema LIMIT 1`);
+}
+
 /** An open database connection. */
 export class database {
 	readonly #connection: Connection;
@@ -194,15 +224,44 @@ export class database {
 			...(connection.wait === undefined ? {} : { wait: connection.wait }),
 			lock: folder(connection.requested)
 		});
+		let switched = false;
+		let attached = false;
+		let routed = false;
 		try {
 			handle(connection);
-			query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+			try {
+				query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+				attached = true;
+			} catch (thrown) {
+				// A target that is already in WAL mode only opens in exclusive locking mode: there is no shared memory for
+				// its WAL index (see open.mts). A connection that isn't in WAL mode itself (":memory:", a rollback
+				// journal) runs in normal mode, so that ATTACH fails with SQLITE_CANTOPEN; any other failure is the caller's.
+				if (!(thrown instanceof error) || (thrown.number & 0xff) !== SQLITE_CANTOPEN) throw thrown;
+				switched = true;
+				attachExclusive(connection, name, schema, () => {
+					attached = true;
+				});
+			}
+			connection.routes.set(schema, release);
+			routed = true;
+			if (!connection.readonly) query(connection, `PRAGMA ${identifier(schema)}.journal_mode = ${connection.journal}`);
+			if (switched) settle(connection, schema);
 		} catch (thrown) {
+			// Anything that fails once the ATTACH has succeeded undoes it, so attach() either completes or leaves nothing
+			// attached: detach the schema (best effort: the connection may be closed, or the engine may refuse), drop the
+			// route, then release the claim. A failure of the ATTACH itself leaves the schema name alone: it may belong to
+			// an earlier attachment.
+			if (attached) {
+				try {
+					query(connection, "DETACH DATABASE ?", [schema]);
+				} catch {
+					// Reachable when the connection closed meanwhile or the engine refuses to detach; nothing more can be undone.
+				}
+			}
+			if (routed) connection.routes.delete(schema);
 			await release();
 			throw thrown;
 		}
-		connection.routes.set(schema, release);
-		if (!connection.readonly) query(connection, `PRAGMA ${identifier(schema)}.journal_mode = ${connection.journal}`);
 	}
 
 	/** Detaches the database attached as `schema`. */
