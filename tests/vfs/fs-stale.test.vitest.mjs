@@ -36,8 +36,18 @@ afterEach(cleanup);
 /** Waits for the next message from a worker. */
 const message = (worker) => new Promise((resolve, reject) => (worker.once("message", resolve), worker.once("error", reject)));
 
+/** Whether this process's start time can be read from /proc (Linux); the takeover of a foreign own-pid record needs it. */
+const hasProc = (() => {
+	try {
+		readFileSync("/proc/self/stat", "utf8");
+		return true;
+	} catch {
+		return false;
+	}
+})();
+
 describe("owner lock: a lock naming this process's own pid", () => {
-	it("is taken over when this process doesn't hold it", () => {
+	it.skipIf(!hasProc)("is taken over when this process doesn't hold it", () => {
 		const dir = scratch();
 		const path = join(dir, "db");
 		// What a crashed run of this application leaves behind when it comes back with the same pid (pid 1 in a container).
@@ -101,7 +111,28 @@ describe("owner lock: a lock naming this process's own pid", () => {
 	});
 });
 
-describe.skipIf(!existsSync("/proc/self/stat"))("owner lock: process start time (Linux)", () => {
+describe.skipIf(!hasProc)("owner lock: process start time (Linux)", () => {
+	it("takes over an own-pid lock from another instance whose start ticks match but whose start time differs by more than 500 ms", () => {
+		const dir = scratch();
+		const path = join(dir, "db");
+		const stat = readFileSync("/proc/self/stat", "utf8");
+		const ticks = stat
+			.slice(stat.lastIndexOf(")") + 1)
+			.trim()
+			.split(/\s+/)[19];
+		const since = Math.round(Date.now() - process.uptime() * 1000);
+		// The same ticks and a start time within the tolerance: another thread of this process, so the lock is live.
+		plantLock(`${path}.lock`, { pid: process.pid, hostname: hostname(), instance: "0123456789abcdef", since: since + 100, ticks });
+		expect(create({ timeout: 0 }).open(path, id(), READWRITE_CREATE_MAIN)).toBe(BUSY);
+		// The same ticks but a start time a minute off: an earlier process that held this pid, so the lock is stale.
+		plantLock(`${path}.lock`, { pid: process.pid, hostname: hostname(), instance: "0123456789abcdef", since: since - 60_000, ticks });
+		const driver = create({ timeout: 0 });
+		const a = id();
+		expect(driver.open(path, a, READWRITE_CREATE_MAIN)).toBe(OK);
+		expect(ownerOf(path).instance).not.toBe("0123456789abcdef");
+		driver.close(a);
+	});
+
 	it("takes over a lock whose pid is alive but started at a different time", async () => {
 		const dir = scratch();
 		const path = join(dir, "db");
