@@ -58,7 +58,8 @@ describe.skipIf(process.platform !== "linux" || !canMount())("a really full file
 	it("fails the commit with SQLITE_FULL, stays consistent, and writes again once space is freed", () => {
 		const directory = folder();
 		const result = namespaced(directory, `mount -t tmpfs -o size=${SIZE} tmpfs "$0" && exec "$1" "$2" "$0"`, process.execPath, CHILD);
-		expect(result.stderr).toBe("");
+		// No error output, apart from warnings Node itself prints (`(node:123) ExperimentalWarning: ...`).
+		expect(result.stderr.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("(node:"))).toEqual([]);
 		expect(result.status).toBe(0);
 		const report = JSON.parse(result.stdout.trim().split("\n").at(-1));
 
