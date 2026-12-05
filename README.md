@@ -132,10 +132,11 @@ import sqlite from "@cldmv/sqlite-wasm";
 // or: import { open, error, err } from "@cldmv/sqlite-wasm";
 ```
 
-| Member                              | Description                                    |
-| ----------------------------------- | ---------------------------------------------- |
-| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`. |
-| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.       |
+| Member                              | Description                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                         |
+| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                               |
+| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering). |
 
 #### Open options
 
@@ -233,6 +234,51 @@ Parameters are positional (`stmt.run("a", 1)`) or one object of named values who
 | `Uint8Array`          | `BLOB`                                           |
 
 Reading goes the other way: INTEGER is a `number` when it fits in the safe range and a `bigint` otherwise (always `bigint` with `bigint: true`), REAL is a `number`, TEXT a `string`, BLOB a fresh `Uint8Array`, NULL `null`. Anything else (a `Date`, a plain object in a value position) is a `TypeError`.
+
+### Kind-aware ordering
+
+For hosts that store JavaScript- or JSON-typed values, an opt-in helper orders a mixed column by kind — `null` first, then numbers, then text, then blobs. The order is deliberately SQLite's own storage-class order, with the one extension where SQLite has no opinion: a boolean ranks as its numeric value (`true` 1, `false` 0), the same conversion `json_extract` applies to a JSON `true`/`false` and the same one the binding uses, so flags stored as JSON order with the numbers.
+
+Nothing is registered and no default path changes until you register the rank function yourself:
+
+```js
+db.fn.scalar("kind_rank", sqlite.kinds.rank, { deterministic: true });
+```
+
+`kinds.rank(value)` returns one number per kind:
+
+| Value                                             | Rank |
+| ------------------------------------------------- | ---- |
+| `null`, `undefined`                               | 0    |
+| `number`, `bigint`, boolean (`true` 1, `false` 0) | 1    |
+| `string` (a JSON string, object or array is text) | 2    |
+| `Uint8Array`                                      | 3    |
+
+The rank always matches what SQLite actually stored: on a direct JavaScript call `kinds.rank(NaN)` is 1, but through SQL SQLite binds `NaN` as NULL, so `kind_rank(?)` with `NaN` is 0.
+
+Anything else is a `TypeError`, as for every other value the library handles. The recipe orders kinds first and values inside each kind:
+
+```sql
+SELECT * FROM events ORDER BY kind_rank(v), v;            -- kinds ascending
+SELECT * FROM events ORDER BY kind_rank(v) DESC, v DESC;  -- kinds descending
+SELECT * FROM events ORDER BY kind_rank(v), v DESC;       -- kinds ascending, values descending
+```
+
+On a column whose values already carry their own storage classes, `ORDER BY v` returns the same rows as the recipe — SQLite orders mixed classes natively. The helper earns its keep where the values live encoded inside JSON or text: extract them first (`ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')`), and in the mixed-direction form above, which a plain `ORDER BY` cannot express in one term. `json_extract` maps a JSON `null` to SQL NULL, a JSON `true`/`false` to 1 and 0, and a JSON object or array to text, so all of them fall on the ranks above.
+
+In a browser worker, register the function in the host's `setup(db)` hook, where the other user-defined functions go.
+
+**Cost.** Every ordered comparison level calls the function once per row, per sort, across the wasm boundary. Measured with `node scripts/bench/ordering.mjs` — 5,000 mixed rows (null, numbers, booleans, text), one full sort per sample, 15 interleaved rounds with the leg order rotated every round (Node 26.13.1, linux-x64, AMD Ryzen Threadripper 9970X, pod limit 8 CPU / 16 GiB):
+
+| Leg                                                                                               | Median (ms) | p95 (ms) |
+| ------------------------------------------------------------------------------------------------- | ----------- | -------- |
+| JSON column, raw text order (`ORDER BY v` — no helper)                                            | 8.802       | 10.243   |
+| JSON column, native extraction order (`ORDER BY json_extract(v, '$')`)                            | 9.584       | 12.172   |
+| JSON column, kind-aware recipe (`ORDER BY kind_rank(json_extract(v, '$')), json_extract(v, '$')`) | 22.954      | 27.259   |
+| Typed column, native (`ORDER BY v`)                                                               | 9.116       | 11.141   |
+| Typed column, kind-aware (`ORDER BY kind_rank(v), v`)                                             | 22.518      | 26.822   |
+
+The helper is meaningfully slower than native ordering on a large working set — about 2.4x here, roughly 2.7 µs per row for the wasm-boundary call — on both columns, while returning the same rows as the native extraction order. A second run on the same node reproduced the ratios (medians 7.341 / 8.022 / 19.751 / 7.462 / 18.400 ms). The raw-text leg shows what a JSON column gets without the helper (and without `json_extract`): a different, lexicographic order. If that per-row cost matters at your sizes, keep `ORDER BY value` on typed columns and reach for the helper where the kinds actually need it.
 
 ### Transactions
 
