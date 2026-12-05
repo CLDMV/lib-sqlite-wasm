@@ -133,6 +133,12 @@ interface owner {
 	pid: number;
 	hostname: string;
 	started: string;
+	/** Which module instance (the process's main thread or one of its worker threads) took the lock. */
+	instance?: string;
+	/** When the holding process started, in ms since the epoch (from its uptime; the same in every thread). */
+	since?: number;
+	/** Linux only: the holding process's start time in clock ticks since boot (`/proc/<pid>/stat`, field 22). */
+	ticks?: string;
 }
 
 /** An owner lock this process holds, shared by every handle open on the same database. */
@@ -294,7 +300,10 @@ function readOwner(directory: string): owner | undefined {
 			Number.isSafeInteger(parsed.pid) &&
 			(parsed.pid as number) > 0 &&
 			typeof parsed.hostname === "string" &&
-			typeof parsed.started === "string"
+			typeof parsed.started === "string" &&
+			(parsed.instance === undefined || typeof parsed.instance === "string") &&
+			(parsed.since === undefined || Number.isFinite(parsed.since)) &&
+			(parsed.ticks === undefined || typeof parsed.ticks === "string")
 		) {
 			return parsed as owner;
 		}
@@ -304,21 +313,77 @@ function readOwner(directory: string): owner | undefined {
 	return undefined;
 }
 
-/** Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live. */
+/** Identifies this module instance; worker threads share the pid but each loads its own copy of this file. */
+const instance = randomBytes(8).toString("hex");
+
+/** How far apart two readings of one process's start time may be, in ms (the uptime clock isn't exact). */
+const SINCE_TOLERANCE = 500;
+
+/** Process `pid`'s start time in clock ticks since boot, where `/proc` has it (Linux); undefined elsewhere. */
+function startTicks(pid: number): string | undefined {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// The process name (field 2) sits in parentheses and may hold spaces or parentheses itself: parse after the last ")".
+		// What follows starts at field 3, so field 22 is the 20th entry.
+		const ticks = stat
+			.slice(stat.lastIndexOf(")") + 1)
+			.trim()
+			.split(/\s+/)[19];
+		return ticks !== undefined && /^\d+$/.test(ticks) ? ticks : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** This process's start time in ms since the epoch, worked out once from its uptime (equal in every thread). */
+let processSince: number | undefined;
+function since(): number {
+	return (processSince ??= Math.round(Date.now() - process.uptime() * 1000));
+}
+
+/** This process's Linux start ticks, read once. `null` when `/proc` doesn't have them. */
+let processTicks: string | null | undefined;
+function ticks(): string | undefined {
+	processTicks ??= startTicks(process.pid) ?? null;
+	return processTicks ?? undefined;
+}
+
+/**
+ * Whether `record`'s process may still be running. An owner on another host can't be checked, so it counts as live.
+ * On this host a record that names this very process and was written by another process, or by another run of this
+ * module instance, is stale: the owner crashed and this process (often pid 1 in a container) took its pid. Worker
+ * threads share the pid, so a record with another instance id from this same process is live. Records without the
+ * newer fields are judged by the pid alone.
+ */
 function alive(record: owner): boolean {
 	if (record.hostname !== host()) return true;
+	if (record.pid === process.pid) {
+		if (record.instance === undefined) return true;
+		// Written by this module instance, yet this instance doesn't hold it (a held lock never reaches here).
+		if (record.instance === instance) return false;
+		const mine = ticks();
+		if (record.ticks !== undefined && mine !== undefined) return record.ticks === mine;
+		if (record.since !== undefined) return Math.abs(record.since - since()) <= SINCE_TOLERANCE;
+		return true;
+	}
 	try {
 		process.kill(record.pid, 0);
-		return true;
 	} catch (error) {
 		// EPERM: the process exists but belongs to another user.
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
+	// The pid is in use; a different start time means the pid was reused and the owner is gone. Where the start time
+	// can't be read, a live pid stays live.
+	if (record.ticks !== undefined) {
+		const now = startTicks(record.pid);
+		if (now !== undefined && now !== record.ticks) return false;
+	}
+	return true;
 }
 
 /** Whether two owner records (either possibly missing) describe the same lock. */
 function same(a: owner | undefined, b: owner | undefined): boolean {
-	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started;
+	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.instance === b?.instance;
 }
 
 /** Removes a lock directory: renamed away first, so its path is free at once, then deleted. */
@@ -389,7 +454,10 @@ function hold(directory: string, record: owner): void {
 
 /** A fresh owner record for this process. */
 function self(): owner {
-	return { pid: process.pid, hostname: host(), started: new Date().toISOString() };
+	const record: owner = { pid: process.pid, hostname: host(), started: new Date().toISOString(), instance, since: since() };
+	const own = ticks();
+	if (own !== undefined) record.ticks = own;
+	return record;
 }
 
 /** One attempt at `directory` until it is either ours or held by a live owner. */
