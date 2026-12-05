@@ -185,7 +185,7 @@ function percentile(sorted, p) {
 	return sorted[Math.max(0, idx)];
 }
 
-// Scratch directories are cwd-relative (the pod's working tree on the runner node's disk), NOT /tmp —
+// Scratch directories are cwd-relative (the pod's working tree on the benchmark machine's disk), NOT /tmp —
 // a memory-backed /tmp would fake the fsync costs this benchmark measures.
 function freshDir(tag) {
 	return mkdtempSync(`matrix-${phase}-${tag}-`);
@@ -571,7 +571,7 @@ async function phasePilot() {
 		rmSync(dir, { recursive: true, force: true });
 	}
 	{
-		// A memory connection attaches a real file and reads its data (F1 fixed at 7cecdb3).
+		// A memory connection attaches a real file and reads its data (F1 fixed in #29).
 		const dir = freshDir("memattach");
 		const fsDb = await sqlite.open(join(dir, "real.db"), { journal: "delete", sync: "full", lock: "temp" });
 		fsDb.execute("create table t (x); insert into t values (7)");
@@ -584,7 +584,7 @@ async function phasePilot() {
 		rmSync(dir, { recursive: true, force: true });
 	}
 	{
-		// A memory connection's backup writes a real file (F2 fixed at 7cecdb3).
+		// A memory connection's backup writes a real file (F2 fixed in #29).
 		const dir = freshDir("membackup");
 		const mem = await sqlite.open(":memory:");
 		mem.execute("create table t (x); insert into t values (9)");
@@ -596,7 +596,7 @@ async function phasePilot() {
 		rmSync(dir, { recursive: true, force: true });
 	}
 	{
-		// The directory-sync fix (80a4312): at synchronous=OFF the driver makes no fsync of any kind,
+		// The directory-sync fix (#30): at synchronous=OFF the driver makes no fsync of any kind,
 		// so an OFF autocommit commit costs no directory sync. 50 prepared inserts, per-op median.
 		const dir = freshDir("offsync");
 		const db = await sqlite.open(join(dir, "off.db"), { journal: "delete", sync: "off", lock: "temp" });
@@ -891,7 +891,7 @@ async function phaseCompare() {
 // transactions of `batch` rows each; the timed span is the COMMIT statement ONLY (the batch's
 // inserts are outside it), so the FULL-OFF delta at the same batch isolates the sync cost.
 // Samples interleave FULL/OFF per round. This is the probe that measures what the directory-sync
-// fix (80a4312) changed: at OFF the lib used to pay two directory fsyncs per commit, now it pays none.
+// fix (#30) changed: at OFF the lib used to pay two directory fsyncs per commit, now it pays none.
 async function sampleCommitBatch(engine, config, batch, commits) {
 	const handle = await freshSampleDb(engine, config, "dur");
 	const stmt = handle.prepare(INSERT_SQL);
