@@ -193,9 +193,19 @@ export class database {
 			timeout: connection.timeout,
 			lock: folder(connection.requested)
 		});
+		// A target that is already in WAL mode only opens in exclusive locking mode: there is no shared memory for its
+		// WAL index (see open.mts). A connection that isn't in WAL mode itself (":memory:", a rollback journal) runs in
+		// normal mode, so ATTACH would fail with SQLITE_CANTOPEN. Switch to exclusive for the ATTACH alone; a WAL target
+		// keeps its heap-memory index and stays exclusive, every other database goes back to normal.
+		const normal = (query(connection, "PRAGMA locking_mode")[0] as { locking_mode: string }).locking_mode === "normal";
 		try {
 			handle(connection);
-			query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+			if (normal) query(connection, "PRAGMA locking_mode = EXCLUSIVE");
+			try {
+				query(connection, "ATTACH DATABASE ? AS ?", [name, schema]);
+			} finally {
+				if (normal) query(connection, "PRAGMA locking_mode = NORMAL");
+			}
 		} catch (thrown) {
 			await release();
 			throw thrown;
