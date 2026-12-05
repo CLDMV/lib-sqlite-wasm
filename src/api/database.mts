@@ -254,6 +254,36 @@ export class database {
 		}
 	}
 
+	/**
+	 * Writes a compacted copy of the database (or the attached `options.schema`) into the new file `target`: `VACUUM
+	 * INTO`, with the target claimed first. Where files need preparing before SQLite touches them (OPFS), a bare `VACUUM
+	 * INTO` statement fails with `SQLITE_CANTOPEN` because nothing runs between the statement and its internal attach;
+	 * this method prepares the target, runs the statement and gives the file back. The target follows the same storage
+	 * rule as `attach()`: this database's storage unless `options.storage` says otherwise, and files (`"auto"`) from a
+	 * memory connection. Like `VACUUM INTO`, it fails when `target` already holds data.
+	 */
+	async vacuum(target: string, options: { storage?: storage; schema?: string } = {}): Promise<void> {
+		const connection = this.#connection;
+		handle(connection);
+		const path = text(target, "the target");
+		const schema = text(options.schema ?? "main", "the schema");
+		const resolved = settings(path, { storage: targetStorage(connection.storage, options.storage) });
+		const { name, release } = await claim(connection.runtime, resolved.storage, {
+			...connection.extra,
+			path,
+			readonly: false,
+			create: true,
+			timeout: connection.timeout,
+			lock: folder(connection.requested)
+		});
+		try {
+			handle(connection);
+			query(connection, `VACUUM ${identifier(schema)} INTO ?`, [name]);
+		} finally {
+			await release();
+		}
+	}
+
 	/** The database (or attached `schema`) as the bytes of an SQLite file. */
 	serialize(schema = "main"): Uint8Array {
 		const connection = this.#connection;

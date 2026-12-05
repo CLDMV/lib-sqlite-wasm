@@ -138,6 +138,8 @@ export interface database extends transaction {
 	detach(schema: string): Promise<void>;
 	/** Copies the database (or the attached `options.schema`) into `target` in the worker's storage, or where `options.storage` says. */
 	backup(target: string, options?: { schema?: string; storage?: storage }): Promise<void>;
+	/** Writes a compacted copy of the database (or the attached `options.schema`) into the new file `target` in the worker's storage, or where `options.storage` says: `VACUUM INTO` with the target prepared first, which OPFS needs. */
+	vacuum(target: string, options?: { schema?: string; storage?: storage }): Promise<void>;
 	/** The database (or attached `schema`) as the bytes of an SQLite file; the buffer is transferred from the worker. */
 	serialize(schema?: string): Promise<Uint8Array>;
 	checkpoint(mode?: "passive" | "full" | "restart" | "truncate"): Promise<row | undefined>;
@@ -486,6 +488,9 @@ function wrap(channel: link, opened: { path: string; storage: string; lock: stri
 		},
 		backup: async (target, options = {}) => {
 			await send({ op: "backup", target, schema: options.schema, storage: options.storage });
+		},
+		vacuum: async (target, options = {}) => {
+			await send({ op: "vacuum", target, schema: options.schema, storage: options.storage });
 		},
 		serialize: (schema) =>
 			attempt(() => send(schema === undefined ? { op: "serialize" } : { op: "serialize", schema }) as Promise<Uint8Array>),

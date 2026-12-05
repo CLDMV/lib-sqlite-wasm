@@ -109,6 +109,8 @@ export function serve(scope: endpoint, dependencies: dependencies): () => void {
 				return need().db.detach(item.schema);
 			case "backup":
 				return need().db.backup(item.target, { schema: item.schema, storage: item.storage });
+			case "vacuum":
+				return need().db.vacuum(item.target, { schema: item.schema, storage: item.storage });
 			case "serialize":
 				return need().db.serialize(item.schema);
 			case "begin":
