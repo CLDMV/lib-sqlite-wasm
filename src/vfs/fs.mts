@@ -471,7 +471,12 @@ function release(directory: string, all = false): void {
 
 /** The error for a database whose lock another live process kept for the whole timeout. */
 function busy(path: string, directory: string): error {
-	return new error(`database "${path}" is locked by another process (lock folder ${directory})`, SQLITE_BUSY);
+	// The holder as the lock folder names it now; none when it let go in the meantime.
+	const holder = readOwner(directory);
+	return new error(`database "${path}" is locked by another process (lock folder ${directory})`, SQLITE_BUSY, undefined, {
+		folder: directory,
+		...(holder === undefined ? {} : { owner: { pid: holder.pid, hostname: holder.hostname, started: holder.started } })
+	});
 }
 
 /** The lock-level table for `path`. */

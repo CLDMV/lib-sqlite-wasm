@@ -329,6 +329,17 @@ try {
 }
 ```
 
+A `SQLITE_BUSY` from the Node owner lock (another process has the database open) also names the holder: `thrown.owner` is `{ pid, hostname, started }` (when it was taken) and `thrown.folder` is the lock folder, so a tool that checks whether a database is in use can say who has it. With `lock: "db"` the error carries `owner` only (the row in the database), and `folder` is `undefined`.
+
+```js
+try {
+	await sqlite.open("app.db", { timeout: 0 });
+} catch (thrown) {
+	if (thrown.code === "SQLITE_BUSY" && thrown.owner)
+		console.log(`held by pid ${thrown.owner.pid} on ${thrown.owner.hostname} since ${thrown.owner.started}`);
+}
+```
+
 Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is one class across every entry, so an error thrown through `@cldmv/sqlite-wasm/worker` (where it is also `client.error`) or the Drizzle driver is an `instanceof sqlite.error` too.
 
 ### Aliases
