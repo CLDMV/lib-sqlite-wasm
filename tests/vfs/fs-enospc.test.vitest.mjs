@@ -57,9 +57,15 @@ function canMount() {
 describe.skipIf(process.platform !== "linux" || !canMount())("a really full filesystem (needs a user namespace)", () => {
 	it("fails the commit with SQLITE_FULL, stays consistent, and writes again once space is freed", () => {
 		const directory = folder();
-		const result = namespaced(directory, `mount -t tmpfs -o size=${SIZE} tmpfs "$0" && exec "$1" "$2" "$0"`, process.execPath, CHILD);
-		// No error output, apart from warnings Node itself prints (`(node:123) ExperimentalWarning: ...`).
-		expect(result.stderr.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("(node:"))).toEqual([]);
+		const result = namespaced(
+			directory,
+			`mount -t tmpfs -o size=${SIZE} tmpfs "$0" && exec "$1" --no-warnings "$2" "$0"`,
+			process.execPath,
+			CHILD
+		);
+		// No error output at all: the child runs with --no-warnings, so Node's own warnings (and the "Use `node
+		// --trace-warnings ...`" line that follows each) can't show up.
+		expect(result.stderr).toBe("");
 		expect(result.status).toBe(0);
 		const report = JSON.parse(result.stdout.trim().split("\n").at(-1));
 
