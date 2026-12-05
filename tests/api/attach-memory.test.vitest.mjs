@@ -18,8 +18,30 @@
  * from a named one. The target of a populated database is in WAL mode, which only opens in exclusive locking mode, and a
  * connection that isn't in WAL mode itself runs in normal mode: the attach must not depend on that.
  */
-import { describe, expect, it } from "vitest";
-import { memory, sqlite, unique } from "./helpers.mjs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { memory, rejected, sqlite, unique } from "./helpers.mjs";
+
+const made = [];
+afterEach(() => {
+	for (const directory of made.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+/** A fresh scratch folder, removed after the test. */
+function scratch() {
+	const directory = mkdtempSync(join(tmpdir(), "sqlite-wasm-attach-"));
+	made.push(directory);
+	return directory;
+}
+
+/** A file database holding one row, closed again. */
+async function file(path, journal) {
+	const db = await sqlite.open(path, { storage: "fs", journal });
+	db.execute("create table t(x); insert into t values (1)");
+	await db.close();
+}
 
 /** A named memory database holding one row, closed again (its file stays in the memory driver). */
 async function populated() {
@@ -74,5 +96,74 @@ describe.each(Object.entries(connections))("attach(name, schema, { storage: 'mem
 		expect(db.prepare("select count(*) from two.t").pluck.get()).toBe(1);
 		await db.detach("two");
 		db.close();
+	});
+});
+
+describe("attach(path, schema) of a file database from an anonymous :memory: connection", () => {
+	it("attaches a file in WAL mode", async () => {
+		const path = join(scratch(), "wal.db");
+		await file(path, "wal");
+		const db = await sqlite.open(":memory:");
+		await db.attach(path, "side");
+		expect(db.prepare("select x from side.t").pluck.get()).toBe(1);
+		db.execute("insert into side.t values (2)");
+		expect(db.prepare("select count(*) from side.t").pluck.get()).toBe(2);
+		await db.detach("side");
+		db.close();
+	});
+
+	it("leaves no lock on a file attached in rollback-journal mode", async () => {
+		const path = join(scratch(), "delete.db");
+		await file(path, "delete");
+		const db = await sqlite.open(":memory:", { journal: "delete" });
+		await db.attach(path, "side");
+		expect(db.prepare("select x from side.t").pluck.get()).toBe(1);
+		// Another connection writes to the file while it is still attached.
+		const other = await sqlite.open(path, { storage: "fs", journal: "delete", timeout: 0 });
+		other.execute("insert into t values (2)");
+		other.close();
+		expect(db.prepare("select count(*) from side.t").pluck.get()).toBe(2);
+		await db.detach("side");
+		db.close();
+	});
+
+	it("leaves no lock on a file in WAL mode that the connection converts to a rollback journal", async () => {
+		const path = join(scratch(), "converted.db");
+		await file(path, "wal");
+		const db = await sqlite.open(":memory:", { journal: "delete" });
+		await db.attach(path, "side");
+		expect(db.prepare("pragma side.journal_mode").pluck.get()).toBe("delete");
+		expect(db.prepare("pragma side.locking_mode").pluck.get()).toBe("normal");
+		const other = await sqlite.open(path, { storage: "fs", journal: "delete", timeout: 0 });
+		other.execute("insert into t values (2)");
+		other.close();
+		await db.detach("side");
+		db.close();
+	});
+
+	it("keeps another schema's own locking mode through a later attach", async () => {
+		const directory = scratch();
+		const first = join(directory, "first.db");
+		const second = join(directory, "second.db");
+		await file(first, "delete");
+		await file(second, "wal");
+		const db = await sqlite.open(":memory:", { journal: "delete" });
+		await db.attach(first, "one");
+		db.execute("pragma one.locking_mode = exclusive");
+		await db.attach(second, "two");
+		expect(db.prepare("pragma one.locking_mode").pluck.get()).toBe("exclusive");
+		await db.detach("two");
+		await db.detach("one");
+		db.close();
+	});
+
+	it("releases the lock folder when the connection closes while the attach waits for its claim", async () => {
+		const path = join(scratch(), "pending.db");
+		await file(path, "wal");
+		const db = await sqlite.open(":memory:");
+		const pending = db.attach(path, "side");
+		db.close();
+		await rejected(pending);
+		expect(existsSync(`${path}.lock`)).toBe(false);
 	});
 });
