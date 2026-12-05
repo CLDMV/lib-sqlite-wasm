@@ -283,12 +283,12 @@ Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is on
 
 ### Storage
 
-| `storage`          | Where                                      | Notes                                                                                       |
-| ------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `"fs"`             | Real files, through synchronous `fs` calls | Node. `fsync` on the file, and on the directory after create and delete.                    |
-| `"opfs"`           | The origin private file system             | Dedicated browser workers only. No COOP/COEP headers needed.                                |
-| `"memory"`         | A growable buffer per file name            | Any environment. The data lives for the process, so reopening the same name finds it again. |
-| `"auto"` (default) | `fs` in Node, `opfs` in a dedicated worker | Throws on a browser main thread, in shared workers and in service workers.                  |
+| `storage`          | Where                                      | Notes                                                                                                                                                                                        |
+| ------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"fs"`             | Real files, through synchronous `fs` calls | Node. `fsync` on the file; the directory is synced the way SQLite's own unix VFS does it — with a created journal's first sync, and on a delete only when SQLite asks (`synchronous=EXTRA`). |
+| `"opfs"`           | The origin private file system             | Dedicated browser workers only. No COOP/COEP headers needed.                                                                                                                                 |
+| `"memory"`         | A growable buffer per file name            | Any environment. The data lives for the process, so reopening the same name finds it again.                                                                                                  |
+| `"auto"` (default) | `fs` in Node, `opfs` in a dedicated worker | Throws on a browser main thread, in shared workers and in service workers.                                                                                                                   |
 
 The OPFS driver gets its synchronous handles before SQLite needs them: `open()` takes the database's Web Lock and opens handles for the database, its `-journal` and its `-wal`, and `attach()` does the same for the extra file. Temp files live in memory (`SQLITE_TEMP_STORE=3`). A second tab opening the same database waits up to `timeout` for the first to let go and then fails with `SQLITE_BUSY`; `timeout: 0` fails at once.
 

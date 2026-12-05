@@ -91,7 +91,10 @@ import {
 	SQLITE_OPEN_DELETEONCLOSE,
 	SQLITE_OPEN_EXCLUSIVE,
 	SQLITE_OPEN_MAIN_DB,
-	SQLITE_OPEN_READONLY
+	SQLITE_OPEN_MAIN_JOURNAL,
+	SQLITE_OPEN_READONLY,
+	SQLITE_OPEN_SUPER_JOURNAL,
+	SQLITE_OPEN_WAL
 } from "../core/constants.mts";
 import type { VfsDriver } from "../core/vfs-imports.mts";
 
@@ -143,6 +146,8 @@ interface handle {
 	deleteOnClose: boolean;
 	/** The owner-lock directory, for a main database. */
 	lock?: string;
+	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
+	dirSync: boolean;
 }
 
 /** Owner locks this process holds, by lock directory. */
@@ -561,9 +566,13 @@ export class driver implements VfsDriver {
 		}
 		if (opened === undefined) return SQLITE_CANTOPEN;
 		const { fd, created } = opened;
-		const entry: handle = { fd, path, deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0 };
+		const entry: handle = { fd, path, deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0, dirSync: false };
 		try {
-			if (created && !entry.deleteOnClose) syncDirectory(dirname(path));
+			// A newly created journal's directory entry becomes durable with the journal's first sync — the one-time
+			// DIRSYNC of SQLite's unix VFS (os_unix.c). Until SQLite syncs, nothing makes a directory entry durable:
+			// at synchronous=OFF the pager never syncs, and the file may not survive a crash, exactly as upstream.
+			entry.dirSync =
+				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
 				const lock = acquire(path, this.#timeout);
@@ -582,7 +591,7 @@ export class driver implements VfsDriver {
 		return SQLITE_OK;
 	}
 
-	delete(name: string): number {
+	delete(name: string, syncDir: boolean): number {
 		const path = resolve(name);
 		try {
 			unlinkSync(path);
@@ -590,7 +599,9 @@ export class driver implements VfsDriver {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return SQLITE_IOERR_DELETE_NOENT;
 			throw error;
 		}
-		syncDirectory(dirname(path));
+		// SQLite asks for this sync itself: the pager passes syncDir at `synchronous=EXTRA` (pager.c), and at
+		// OFF..FULL it doesn't, so a committed journal's removal costs no directory fsync.
+		if (syncDir) syncDirectory(dirname(path));
 		return SQLITE_OK;
 	}
 
@@ -643,9 +654,15 @@ export class driver implements VfsDriver {
 	}
 
 	sync(fileId: number, flags: number): number {
-		const { fd } = this.#handle(fileId);
-		if (flags & SQLITE_SYNC_DATAONLY) fdatasyncSync(fd);
-		else fsyncSync(fd);
+		const entry = this.#handle(fileId);
+		if (flags & SQLITE_SYNC_DATAONLY) fdatasyncSync(entry.fd);
+		else fsyncSync(entry.fd);
+		// A created journal's directory entry becomes durable with the journal's first sync, once — the DIRSYNC of
+		// SQLite's unix VFS: from here on the journal (and the database beside it) survives a crash.
+		if (entry.dirSync) {
+			entry.dirSync = false;
+			syncDirectory(dirname(entry.path));
+		}
 		return SQLITE_OK;
 	}
 
