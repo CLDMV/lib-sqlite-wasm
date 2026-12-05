@@ -102,6 +102,18 @@ describe("values", () => {
 		db.close();
 	});
 
+	it("reports a bind SQLite refuses", async () => {
+		const db = await memory();
+		const state = connection(db);
+		// SQLITE_LIMIT_LENGTH (0): the longest string or blob the connection accepts. SQLite won't set it below a small
+		// floor, so the test uses a string well past any such floor.
+		state.runtime.instance.exports.sqlite3_limit(state.db, 0, 30);
+		const echo = db.prepare("select ? as v");
+		expect(thrown(() => echo.get("x".repeat(1000)))).toMatchObject({ code: "SQLITE_TOOBIG", sql: "select ? as v" });
+		expect(echo.get("ok")).toEqual({ v: "ok" });
+		db.close();
+	});
+
 	it("keeps every byte of a TEXT value that contains a NUL", async () => {
 		const db = await memory();
 		db.execute("create table t (k text primary key, v text)");
@@ -119,18 +131,6 @@ describe("values", () => {
 		// a key that differs only past the NUL stays a distinct row
 		db.prepare("insert into t values (?, ?)").run("k\u000002", "other");
 		expect(db.prepare("select v from t where k = ?").get("k\u000002").v).toBe("other");
-		db.close();
-	});
-
-	it("reports a bind SQLite refuses", async () => {
-		const db = await memory();
-		const state = connection(db);
-		// SQLITE_LIMIT_LENGTH (0): the longest string or blob the connection accepts. SQLite won't set it below a small
-		// floor, so the test uses a string well past any such floor.
-		state.runtime.instance.exports.sqlite3_limit(state.db, 0, 30);
-		const echo = db.prepare("select ? as v");
-		expect(thrown(() => echo.get("x".repeat(1000)))).toMatchObject({ code: "SQLITE_TOOBIG", sql: "select ? as v" });
-		expect(echo.get("ok")).toEqual({ v: "ok" });
 		db.close();
 	});
 });
