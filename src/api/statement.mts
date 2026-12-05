@@ -23,7 +23,7 @@
 import { SQLITE_MISUSE } from "../core/constants.mts";
 import { bind, columnNames, type Connection, handle, type StatementState, step } from "./connection.mts";
 import { error } from "./error.mts";
-import { columnValue, integer, type value } from "./values.mts";
+import { bindPlanOf, columnValue, integer, type bindPlan, type value } from "./values.mts";
 
 /** A row as an object keyed by column name. */
 export type row = Record<string, value>;
@@ -111,6 +111,8 @@ export class statement {
 	readonly #bigint: boolean;
 	#bound = false;
 	#iterating = false;
+	/** The statement's bind plan, built on the first execution and kept for every one after it. */
+	#plan: bindPlan | undefined;
 	readonly #names: string[];
 	/** Each column's name and source table (NESTED rows group by the table); fixed by the statement, read once. */
 	readonly #columns: { name: string; table: string }[];
@@ -174,7 +176,12 @@ export class statement {
 		this.#connection.runtime.instance.exports.sqlite3_reset(pointer);
 		if (this.#bound) {
 			if (parameters.length > 0) throw new TypeError("sqlite-wasm: the statement's parameters were fixed with bind()");
-		} else bind(this.#connection, pointer, parameters, this.info.sql);
+		} else {
+			// The plan is a property of the statement: reading every parameter's name from wasm on every execution
+			// costs more than the bind itself.
+			this.#plan ??= bindPlanOf(this.#connection.runtime.instance, pointer);
+			bind(this.#connection, pointer, parameters, this.info.sql, this.#plan);
+		}
 		return pointer;
 	}
 

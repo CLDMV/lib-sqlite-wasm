@@ -21,7 +21,7 @@ import { SQLITE_DONE, SQLITE_MISUSE, SQLITE_OK, SQLITE_ROW } from "../core/const
 import type { StorageKind } from "../vfs/registry.mts";
 import { error } from "./error.mts";
 import type { Runtime } from "./runtime.mts";
-import { bindAll, columnValue, type value } from "./values.mts";
+import { bindAll, type bindPlan, columnValue, type value } from "./values.mts";
 
 /** A prepared statement's handle; `pointer` is 0 once it has been finalized. */
 export interface StatementState {
@@ -179,8 +179,8 @@ export function prepareOne(connection: Connection, sql: string, persistent: bool
 }
 
 /** Binds `parameters` to `stmt`, throwing the SQLite error if a bind fails. */
-export function bind(connection: Connection, stmt: number, parameters: readonly unknown[], sql: string): void {
-	const rc = bindAll(connection.runtime.instance, stmt, parameters);
+export function bind(connection: Connection, stmt: number, parameters: readonly unknown[], sql: string, plan?: bindPlan): void {
+	const rc = bindAll(connection.runtime.instance, stmt, parameters, plan);
 	if (rc !== SQLITE_OK) throw failure(connection, rc, sql);
 }
 
