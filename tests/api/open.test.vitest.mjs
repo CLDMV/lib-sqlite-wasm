@@ -301,18 +301,23 @@ describe("sqlite.open", () => {
 	});
 
 	it("does not persist a driver whose route registration failed", async () => {
-		const driver = new MemoryDriver();
-		fakeFs(() => driver);
-		const path = unique("persisted");
-		const db = await sqlite.open(path, { storage: "fs" });
-		// A memory claim of the same name cannot register: the name already routes to the fs driver. The failed claim
+		const drivers = [new MemoryDriver(), new MemoryDriver()];
+		const [realDriver, failedDriver] = drivers;
+		fakeFs(() => drivers.shift());
+		const a = unique("persisted");
+		const db = await sqlite.open(a, { storage: "fs" });
+		const taken = unique("persisted-taken");
+		const claimed = await memory(taken);
+		// An fs claim of the same name cannot register: the name already routes to the memory claim. The failed claim
 		// must leave no trace — the router's persistent driver is still the one real storage registered, so SQLite's
 		// own main-database opens (the VACUUM INTO target) go there, not to the driver that never registered.
-		await rejected(sqlite.open(path, { storage: "memory" }));
+		await rejected(sqlite.open(taken, { storage: "fs" }));
 		const target = unique("persisted-target");
 		db.execute(`vacuum into '${target}'`);
-		expect(driver.files()).toContain(target);
+		expect(realDriver.files()).toContain(target);
+		expect(failedDriver.files()).not.toContain(target);
 		expect(files(target)).toEqual([]);
 		db.close();
+		claimed.close();
 	});
 });
