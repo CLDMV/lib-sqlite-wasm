@@ -276,13 +276,27 @@ export class database {
 			readonly: false,
 			create: true,
 			timeout: connection.timeout,
+			...(connection.wait === undefined ? {} : { wait: connection.wait }),
 			lock: folder(connection.requested)
 		});
+		let copied = false;
 		try {
 			handle(connection);
+			const locked = query(connection, `SELECT 1 FROM ${identifier(schema)}.sqlite_schema WHERE type = 'table' AND name = ?`, [LOCK_TABLE]);
 			query(connection, `VACUUM ${identifier(schema)} INTO ?`, [name]);
+			copied = true;
+			// The copy carries the source's "db" lock rows, which name this process; the copy isn't held by anyone.
+			if (locked.length > 0) {
+				query(connection, "ATTACH DATABASE ? AS _cldmv_vacuum", [name]);
+				try {
+					query(connection, `DELETE FROM _cldmv_vacuum.${LOCK_TABLE}`);
+				} finally {
+					query(connection, "DETACH DATABASE _cldmv_vacuum");
+				}
+			}
 		} finally {
-			await release();
+			// A statement that failed leaves the empty file the claim made (or found); drop it.
+			await release(!copied);
 		}
 	}
 

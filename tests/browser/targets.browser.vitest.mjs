@@ -2,7 +2,7 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/browser/targets.browser.vitest.mjs
- *	@Date: 2026-11-25T01:49:24-08:00 (1795600164)
+ *	@Date: 2026-12-04T22:37:47-08:00 (1796452667)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
@@ -64,6 +64,12 @@ describe("targets of a memory connection, on OPFS", () => {
 		const copy = await connect("vacuumed.db");
 		expect(await copy.prepare("select count(*) from t").pluck.get()).toBe(3);
 		expect(await copy.prepare("pragma integrity_check").pluck.get()).toBe("ok");
+	});
+
+	it("vacuum: a failed statement leaves no empty file on OPFS", async () => {
+		const db = await source();
+		await expect(db.vacuum("failed.db", { schema: "nosuch" })).rejects.toMatchObject({ code: "SQLITE_ERROR" });
+		expect(await names()).toEqual([]);
 	});
 
 	it("attach: a file target is a database on OPFS", async () => {

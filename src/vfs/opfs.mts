@@ -111,7 +111,7 @@ export interface driver extends VfsDriver {
 	 */
 	prepare(path: string, options?: preparation): Promise<string>;
 	/** Closes what `prepare()` opened and drops the lock. Call it after the connection is closed. */
-	release(path: string): Promise<void>;
+	release(path: string, discard?: boolean): Promise<void>;
 	/** The lock that keeps other tabs out: "web" with Web Locks, "none" when they are switched off (`locks: null`). */
 	held(): string;
 }
@@ -252,12 +252,15 @@ export function create(options: options = {}): driver {
 			}
 		},
 
-		release(path: string): Promise<void> {
+		release(path: string, discard = false): Promise<void> {
 			const name = normalize(path);
 			const prepared = databases.get(name);
 			if (!prepared) return releasing.get(name) ?? Promise.resolve();
 			databases.delete(name);
-			const empty = SUFFIXES.slice(1).filter((suffix) => (prepared.files.get(name + suffix) as handle).getSize() === 0);
+			// An empty main file goes too when the caller says nothing was written to it (a claim whose statement failed).
+			const empty = SUFFIXES.filter(
+				(suffix) => (suffix !== "" || discard) && (prepared.files.get(name + suffix) as handle).getSize() === 0
+			);
 			close(prepared.files);
 			const done = (async () => {
 				try {

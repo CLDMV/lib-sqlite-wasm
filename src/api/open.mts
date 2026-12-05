@@ -179,7 +179,7 @@ export interface Claim {
 	name: string;
 	lock: string;
 	/** Undoes the claim at once; the promise settles when the driver's own release has finished (never rejects). */
-	release: () => Promise<void>;
+	release: (discard?: boolean) => Promise<void>;
 }
 
 /**
@@ -189,9 +189,9 @@ export interface Claim {
 export async function claim(shared: Runtime, storage: StorageKind, options: DriverOptions): Promise<Claim> {
 	const driver = await load(storage, options);
 	const name = driver.prepare ? await driver.prepare(options.path, options) : options.path;
-	const free = (): Promise<void> =>
+	const free = (discard = false): Promise<void> =>
 		// A driver's release failure has nowhere to go (close is synchronous); the promise only says when it is done.
-		Promise.resolve(driver.release?.(name)).then(
+		Promise.resolve(driver.release?.(name, discard)).then(
 			() => {},
 			() => {}
 		);
@@ -210,9 +210,9 @@ export async function claim(shared: Runtime, storage: StorageKind, options: Driv
 	return {
 		name,
 		lock: driver.held?.(name) ?? "none",
-		release: () => {
+		release: (discard = false) => {
 			unroute();
-			return free();
+			return free(discard);
 		}
 	};
 }

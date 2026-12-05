@@ -2,7 +2,7 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/api/vacuum-method.test.vitest.mjs
- *	@Date: 2026-11-25T01:49:24-08:00 (1795600164)
+ *	@Date: 2026-12-04T22:37:47-08:00 (1796452667)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
@@ -16,14 +16,20 @@
 /**
  * @fileoverview `db.vacuum(target)`: `VACUUM INTO` with the target claimed on real storage first.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
+import { child } from "../vfs/fs-helpers.mjs";
 import { memory, rejected, sqlite } from "./helpers.mjs";
 
 const made = [];
-afterEach(() => {
+const procs = [];
+afterEach(async () => {
+	for (const proc of procs.splice(0)) {
+		proc.proc.kill("SIGKILL");
+		await proc.exited;
+	}
 	for (const directory of made.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 const folder = () => {
@@ -88,6 +94,54 @@ describe("db.vacuum()", () => {
 		await db.vacuum(target);
 		expect(await rejected(db.vacuum(target))).toMatchObject({ code: "SQLITE_ERROR" });
 		expect(existsSync(`${target}.lock`)).toBe(false);
+		db.close();
+	});
+
+	it('leaves the copy without the source\'s "db" lock rows', async () => {
+		const directory = folder();
+		const db = await sqlite.open(join(directory, "source.db"), { journal: "delete", lock: "db" });
+		db.execute("create table t(x); insert into t values (1)");
+		expect(db.prepare("select count(*) from _cldmv_lock").pluck.get()).toBe(1);
+		const target = join(directory, "copy.db");
+		await db.vacuum(target);
+		// The source keeps its own row; the copy has the table but nobody holds it.
+		expect(db.prepare("select count(*) from _cldmv_lock").pluck.get()).toBe(1);
+		const copy = await sqlite.open(target, { journal: "delete", lock: "temp" });
+		expect(copy.prepare("select count(*) from _cldmv_lock").pluck.get()).toBe(0);
+		expect(copy.prepare("select count(*) from t").pluck.get()).toBe(1);
+		expect(copy.prepare("select count(*) from pragma_database_list").pluck.get()).toBe(1);
+		copy.close();
+		db.close();
+	});
+
+	it("removes the empty target file when VACUUM fails, and keeps one that holds data", async () => {
+		const directory = folder();
+		const db = await sqlite.open(join(directory, "source.db"), { journal: "delete" });
+		db.execute("create table t(x)");
+		const empty = join(directory, "empty.db");
+		writeFileSync(empty, "");
+		expect(await rejected(db.vacuum(empty, { schema: "nosuch" }))).toMatchObject({ code: "SQLITE_ERROR" });
+		expect(existsSync(empty)).toBe(false);
+		const full = join(directory, "full.db");
+		await db.vacuum(full);
+		const size = statSync(full).size;
+		expect(await rejected(db.vacuum(full, { schema: "nosuch" }))).toMatchObject({ code: "SQLITE_ERROR" });
+		expect(statSync(full).size).toBe(size);
+		expect(existsSync(`${full}.lock`)).toBe(false);
+		db.close();
+	});
+
+	it("waits for another process's lock on the target the way attach() does", async () => {
+		const directory = folder();
+		const target = join(directory, "busy.db");
+		const proc = child("hold", target);
+		procs.push(proc);
+		expect(await proc.next()).toBe("open");
+		const db = await sqlite.open(join(directory, "source.db"), { journal: "delete", timeout: 20000, wait: 0 });
+		db.execute("create table t(x)");
+		const start = performance.now();
+		expect(await rejected(db.vacuum(target))).toMatchObject({ code: "SQLITE_BUSY" });
+		expect(performance.now() - start).toBeLessThan(2000);
 		db.close();
 	});
 });

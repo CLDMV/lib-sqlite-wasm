@@ -558,9 +558,14 @@ export class driver implements VfsDriver {
 	}
 
 	/** Drops what `prepare()` took for `name`. */
-	release(name: string): void {
+	release(name: string, discard = false): void {
 		const entry = preparations.get(name);
 		if (!entry) return;
+		// Only the last claim on the file may remove it, and only while still empty: it holds nothing worth keeping.
+		if (discard && entry.count === 1) {
+			const stats = statSync(name, { throwIfNoEntry: false });
+			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
+		}
 		if (entry.directory !== undefined) release(entry.directory);
 		if (--entry.count === 0) preparations.delete(name);
 	}
