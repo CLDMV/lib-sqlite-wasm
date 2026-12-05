@@ -21,7 +21,7 @@
  * - Across processes, a main database is owned by one process at a time. Opening it takes an owner lock: a directory
  *   `<db>.lock/` holding `owner.json` ({ pid, hostname, started }). The directory is built under a temporary name and
  *   renamed into place, so it appears atomically and always with its owner file. A lock whose pid is dead on this
- *   host is stale and gets taken over; a live owner makes the open wait up to `timeout` ms and then fail with
+ *   host is stale and gets taken over; a live owner makes the open wait up to `wait` ms (`timeout` when `wait` is not given) and then fail with
  *   SQLITE_BUSY. Node has no fcntl locks, which is why this exists; native SQLite doesn't know about it.
  * - Within the process, the lock levels SQLite asks for (shared, reserved, pending, exclusive) are tracked in JS per
  *   file, shared by every driver object, so two connections in one process arbitrate like they would on disk.
@@ -109,14 +109,21 @@ const DEFAULT_TIMEOUT = 5000;
 
 /** Options for `create()`. */
 export interface options {
-	/** How long opening a database waits for another process's owner lock before SQLITE_BUSY, in ms. Default 5000. */
+	/** The busy timeout `sqlite.open()` passes; the default for `wait`. Default 5000. */
 	timeout?: number;
+	/**
+	 * How long opening a database waits for another process's owner lock before SQLITE_BUSY, in ms. `0` fails at once,
+	 * `Infinity` waits for as long as it takes. Defaults to `timeout`.
+	 */
+	wait?: number;
 }
 
 /** Options for `prepare()`; `sqlite.open()` passes its own (path, readonly and create are not used here). */
 export interface preparation {
-	/** How long to wait for another process's lock, in ms; the driver's own timeout when omitted. */
+	/** The open's busy timeout; the default for `wait`. */
 	timeout?: number;
+	/** How long to wait for another process's lock, in ms; `timeout`, else the driver's own wait, when omitted. */
+	wait?: number;
 	/** "beside" (default), "temp", "db" or a folder path. */
 	lock?: string;
 }
@@ -486,11 +493,11 @@ function table(path: string): Map<number, number> {
 
 /** Driver for real files on disk. */
 export class driver implements VfsDriver {
-	readonly #timeout: number;
+	readonly #wait: number;
 	readonly #handles = new Map<number, handle>();
 
-	constructor(timeout: number) {
-		this.#timeout = timeout;
+	constructor(wait: number) {
+		this.#wait = wait;
 	}
 
 	#handle(fileId: number): handle {
@@ -501,7 +508,7 @@ export class driver implements VfsDriver {
 
 	/**
 	 * Takes the owner lock of the kind `settings.lock` asks for and returns the name SQLite opens (the resolved path).
-	 * Waits for another process up to `settings.timeout`, then fails with SQLITE_BUSY.
+	 * Waits for another process up to `settings.wait` (default `settings.timeout`), then fails with SQLITE_BUSY.
 	 */
 	async prepare(path: string, settings: preparation = {}): Promise<string> {
 		const name = resolve(path);
@@ -521,7 +528,7 @@ export class driver implements VfsDriver {
 			existing.count++;
 			return name;
 		}
-		const timeout = settings.timeout ?? this.#timeout;
+		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
 		const requested = settings.lock ?? "beside";
 		let kind = requested;
 		let directory: string | undefined;
@@ -590,7 +597,7 @@ export class driver implements VfsDriver {
 				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
-				const lock = acquire(path, this.#timeout);
+				const lock = acquire(path, this.#wait);
 				if (lock === undefined) {
 					closeSync(fd);
 					return SQLITE_BUSY;
@@ -755,8 +762,8 @@ export class driver implements VfsDriver {
 
 /**
  * Creates a driver for real files. One driver can serve any number of connections; locks are tracked per process.
- * @param settings  `timeout`: how long an open waits for another process's owner lock (ms, default 5000)
+ * @param settings  `wait` (default `timeout`, else 5000): how long an open waits for another process's owner lock (ms)
  */
 export function create(settings: options = {}): driver {
-	return new driver(settings.timeout ?? DEFAULT_TIMEOUT);
+	return new driver(settings.wait ?? settings.timeout ?? DEFAULT_TIMEOUT);
 }

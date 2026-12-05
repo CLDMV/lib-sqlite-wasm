@@ -38,6 +38,8 @@ export interface Connection {
 	readonly readonly: boolean;
 	readonly create: boolean;
 	readonly timeout: number;
+	/** The `wait` option as given (attachments and backups reuse it); the owner-lock wait follows `timeout` when absent. */
+	readonly wait: number | undefined;
 	readonly journal: string;
 	readonly bigint: boolean;
 	/** The `lock` option as given (attachments and backups reuse it). */

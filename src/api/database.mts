@@ -191,6 +191,7 @@ export class database {
 			readonly: connection.readonly,
 			create: connection.create,
 			timeout: connection.timeout,
+			...(connection.wait === undefined ? {} : { wait: connection.wait }),
 			lock: folder(connection.requested)
 		});
 		try {
@@ -229,6 +230,7 @@ export class database {
 				// for files — unlike attach, whose file target is what a caller from memory almost always means.
 				storage: options.storage ?? connection.storage,
 				timeout: connection.timeout,
+				...(connection.wait === undefined ? {} : { wait: connection.wait }),
 				lock: folder(connection.requested)
 			}),
 			connection.extra
