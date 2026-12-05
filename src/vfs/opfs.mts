@@ -127,6 +127,8 @@ interface database {
 	base: string;
 	files: Map<string, handle>;
 	unlock: () => void;
+	/** Whether `prepare()` made the main file, so an empty one after a failure is this library's own. */
+	created: boolean;
 }
 
 /** An `sqlite.error`, so a driver failure reads like any other SQLite error (and crosses a worker boundary as one). */
@@ -219,6 +221,7 @@ export function create(options: options = {}): driver {
 			if (databases.has(name)) throw busy(name);
 			const unlock = await acquire(name);
 			const files = new Map<string, handle>();
+			let created = false;
 			try {
 				const segments = name.slice(1).split("/");
 				const base = segments.pop() as string;
@@ -227,6 +230,14 @@ export function create(options: options = {}): driver {
 				for (const suffix of SUFFIXES) {
 					const create = suffix !== "" || settings.create !== false;
 					let found: file;
+					if (suffix === "" && create) {
+						try {
+							await folder.getFileHandle(base, { create: false });
+						} catch (error) {
+							if ((error as { name?: string }).name !== "NotFoundError") throw error;
+							created = true;
+						}
+					}
 					try {
 						found = await folder.getFileHandle(base + suffix, { create });
 					} catch (error) {
@@ -242,7 +253,7 @@ export function create(options: options = {}): driver {
 						throw error;
 					}
 				}
-				databases.set(name, { folder, base, files, unlock });
+				databases.set(name, { folder, base, files, unlock, created });
 				for (const [file, access] of files) entries.set(file, { access });
 				return name;
 			} catch (error) {
@@ -257,9 +268,10 @@ export function create(options: options = {}): driver {
 			const prepared = databases.get(name);
 			if (!prepared) return releasing.get(name) ?? Promise.resolve();
 			databases.delete(name);
-			// An empty main file goes too when the caller says nothing was written to it (a claim whose statement failed).
+			// An empty main file goes too when it was made here and the caller says nothing was written to it (a claim whose
+			// statement failed); one that was there already is the caller's.
 			const empty = SUFFIXES.filter(
-				(suffix) => (suffix !== "" || discard) && (prepared.files.get(name + suffix) as handle).getSize() === 0
+				(suffix) => (suffix !== "" || (discard && prepared.created)) && (prepared.files.get(name + suffix) as handle).getSize() === 0
 			);
 			close(prepared.files);
 			const done = (async () => {

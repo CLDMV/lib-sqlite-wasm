@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync }
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
+import { create } from "../../src/vfs/fs.mts";
 import { child } from "../vfs/fs-helpers.mjs";
 import { memory, rejected, sqlite } from "./helpers.mjs";
 
@@ -114,14 +115,15 @@ describe("db.vacuum()", () => {
 		db.close();
 	});
 
-	it("removes the empty target file when VACUUM fails, and keeps one that holds data", async () => {
+	it("keeps an empty target file the caller made when VACUUM fails, and keeps one that holds data", async () => {
 		const directory = folder();
 		const db = await sqlite.open(join(directory, "source.db"), { journal: "delete" });
 		db.execute("create table t(x)");
 		const empty = join(directory, "empty.db");
 		writeFileSync(empty, "");
 		expect(await rejected(db.vacuum(empty, { schema: "nosuch" }))).toMatchObject({ code: "SQLITE_ERROR" });
-		expect(existsSync(empty)).toBe(false);
+		expect(existsSync(empty)).toBe(true);
+		expect(statSync(empty).size).toBe(0);
 		const full = join(directory, "full.db");
 		await db.vacuum(full);
 		const size = statSync(full).size;
@@ -129,6 +131,33 @@ describe("db.vacuum()", () => {
 		expect(statSync(full).size).toBe(size);
 		expect(existsSync(`${full}.lock`)).toBe(false);
 		db.close();
+	});
+
+	it("removes an empty target the library created when the claim is discarded, and only on the last claim", async () => {
+		const directory = folder();
+		const driver = create({ timeout: 0 });
+		const made = join(directory, "made.db");
+		const name = await driver.prepare(made);
+		// What SQLite does on opening the target before the statement fails.
+		writeFileSync(name, "");
+		driver.release(name, true);
+		expect(existsSync(made)).toBe(false);
+		expect(existsSync(`${made}.lock`)).toBe(false);
+
+		const shared = join(directory, "shared.db");
+		await driver.prepare(shared);
+		await driver.prepare(shared);
+		writeFileSync(shared, "");
+		driver.release(shared, true);
+		expect(existsSync(shared)).toBe(true);
+		driver.release(shared, true);
+		expect(existsSync(shared)).toBe(false);
+
+		const kept = join(directory, "kept.db");
+		writeFileSync(kept, "");
+		await driver.prepare(kept);
+		driver.release(kept, true);
+		expect(existsSync(kept)).toBe(true);
 	});
 
 	it("waits for another process's lock on the target the way attach() does", async () => {

@@ -72,6 +72,14 @@ describe("targets of a memory connection, on OPFS", () => {
 		expect(await names()).toEqual([]);
 	});
 
+	it("vacuum: a failed statement keeps an empty file the caller made", async () => {
+		const root = await navigator.storage.getDirectory();
+		await root.getFileHandle("mine.db", { create: true });
+		const db = await source();
+		await expect(db.vacuum("mine.db", { schema: "nosuch" })).rejects.toMatchObject({ code: "SQLITE_ERROR" });
+		expect(await names()).toEqual(["mine.db"]);
+	});
+
 	it("attach: a file target is a database on OPFS", async () => {
 		const db = await source();
 		await db.attach("attached.db", "side");
