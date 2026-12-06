@@ -151,7 +151,10 @@
 	},
 	"overrides": {
 		"katex": ">=0.19.1 <1.0.0",
-		"minimatch": "^11.0.3"
+		"minimatch": "^11.0.10",
+		"@esbuild-kit/core-utils": {
+			"esbuild": "$esbuild"
+		}
 	},
 	"devDependencies": {
 		"@cldmv/configs": "^1.6.0",
