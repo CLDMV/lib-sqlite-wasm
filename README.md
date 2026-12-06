@@ -478,7 +478,7 @@ A few things differ:
 - A `transaction()` callback receives `tx`, whose `prepare`, `execute` and `pragma` join the transaction. Calls made without awaiting in between go out as one batch, and a callback that never awaits mid-way costs a single message. A transaction started inside another becomes a savepoint, so a failure there undoes only the savepoint.
 - Calls made in the same tick travel as one message, and the host runs neighbouring independent statements inside one transaction so they share a single OPFS commit. Every call still gets its own result or error.
 - `db.backup(target, { schema, storage }?)` writes into the worker's storage unless `storage` says otherwise, `db.vacuum(target, { schema, storage }?)` does the same for a compacted copy (and is the way to run `VACUUM INTO` on OPFS, where the bare statement fails with `SQLITE_CANTOPEN`), and `db.serialize()` transfers the bytes from the worker.
-- `db.proxy(sql, params, method)` is a Drizzle `sqlite-proxy` callback over the connection.
+- `db.proxy(sql, params, method)` is a Drizzle `sqlite-proxy` callback over the connection, the same as the synchronous database's `db.proxy`.
 
 Using a database from the main thread only for tests or scratch work is fine with `storage: "memory"`, since OPFS is not available there.
 
@@ -543,6 +543,22 @@ db.transaction((tx) => {
 ```
 
 This goes through Drizzle's own better-sqlite3 session, so the query API is the one Drizzle documents for better-sqlite3: `.all()`, `.get()`, `.run()`, `.values()` and `db.transaction()` are synchronous. You do not need the native `better-sqlite3` package.
+
+### Asynchronous sessions with `db.proxy`
+
+Both a synchronous database and a worker client have `db.proxy(sql, params, method)`, Drizzle's `sqlite-proxy` callback. It resolves `{ rows }`: positional arrays for `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. Failures reject with `sqlite.error`. To get an asynchronous Drizzle database in Node, hand it to Drizzle's own `sqlite-proxy` driver:
+
+```js
+import sqlite from "@cldmv/sqlite-wasm";
+import { drizzle } from "drizzle-orm/sqlite-proxy";
+import * as schema from "./schema.js";
+
+const db = drizzle((await sqlite.open("app.sqlite3")).proxy, { schema });
+
+await db.select().from(schema.note);
+```
+
+This runs without the batch and transaction wiring of the wrapper below; `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` stays synchronous.
 
 ### Asynchronous (browser main thread)
 

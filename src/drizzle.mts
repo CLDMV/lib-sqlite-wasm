@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T18:22:16-08:00 (1795659736)
+ *	@Last modified time: 2026-12-05T16:42:15-08:00 (1796517735)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,6 +49,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { SQLiteProxyTransaction, SQLiteRemoteSession, SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
 import type { database } from "./api/database.mts";
+import { REMOTE } from "./api/proxy.mts";
 import type { database as client } from "./worker/client.mts";
 
 /** Drizzle's options. `cache` isn't supported. */
@@ -100,8 +101,8 @@ interface internals {
 	session: unknown;
 }
 
-/** The marker the worker client has and a plain database lacks. */
-const isclient = (db: database | client): db is client => typeof (db as client).proxy === "function";
+/** The marker the worker client has and a plain database lacks (both have `proxy`, so that can't tell them apart). */
+const isclient = (db: database | client): db is client => REMOTE in db;
 
 /** Drizzle's `logger` option as a Logger. */
 const logger = (given: config["logger"]): Logger | undefined =>
@@ -164,7 +165,7 @@ function batch(db: client) {
 /**
  * Wraps `db` for Drizzle. A database from `sqlite.open()` gives a synchronous Drizzle database; a client from
  * `@cldmv/sqlite-wasm/worker` gives an asynchronous one. Drizzle's own `sqlite-proxy` also works against
- * `client.proxy` directly (`drizzle-orm/sqlite-proxy`'s `drizzle(db.proxy)`), without the batch and transaction wiring.
+ * `proxy` of a client or a database directly (`drizzle-orm/sqlite-proxy`'s `drizzle(db.proxy)`), without the batch and transaction wiring.
  */
 export function drizzle<schema extends Record<string, unknown> = Record<string, never>>(
 	db: database,
