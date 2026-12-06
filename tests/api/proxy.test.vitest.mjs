@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T16:42:16-08:00 (1796517736)
+ *	@Last modified time: 2026-12-05T16:53:09-08:00 (1796518389)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import sqlite from "../../src/index.mts";
+import { connections } from "../../src/api/database.mts";
 import { loadSqliteModule } from "../../src/core/loader.mts";
 import { connect } from "../../src/worker/client.mts";
 import { listen } from "../../src/worker/host.mts";
@@ -115,8 +116,23 @@ describe("database.proxy", () => {
 			expect(local.message).toBe(remote.message);
 			expect(local.number).toBe(remote.number);
 		}
-		const constraint = await db.proxy("insert intoo t values (?, ?)", [1, "x"], "run").catch((thrown) => thrown);
-		expect(constraint).toBeInstanceOf(sqlite.error);
+		await db.proxy("create unique index t_a on t(a)", [], "run");
+		await client.proxy("create unique index t_a on t(a)", [], "run");
+		const local = await db.proxy("insert into t values (?, ?)", [1, "dup"], "run").catch((thrown) => thrown);
+		const remote = await client.proxy("insert into t values (?, ?)", [1, "dup"], "run").catch((thrown) => thrown);
+		expect(local).toBeInstanceOf(sqlite.error);
+		expect(local.number).toBe(remote.number);
+		expect(local.message).toBe(remote.message);
+	});
+
+	it("rejects usage errors with the client's class", async () => {
+		const { db, client } = await pair();
+		const local = await db.proxy("select 1; select 2", [], "all").catch((thrown) => thrown);
+		const remote = await client.proxy("select 1; select 2", [], "all").catch((thrown) => thrown);
+		expect(local).toBeInstanceOf(RangeError);
+		expect(local).not.toBeInstanceOf(sqlite.error);
+		expect(remote.name).toBe("RangeError");
+		expect(local.message).toBe(remote.message);
 	});
 
 	it("rejects once the database is closed", async () => {
@@ -125,11 +141,16 @@ describe("database.proxy", () => {
 		await expect(db.proxy("select 1", [], "all")).rejects.toBeInstanceOf(sqlite.error);
 	});
 
-	it("leaves no statement open after a failure or a result", async () => {
+	it("leaves no statement open after a result or a failure while stepping", async () => {
 		const { db } = await pair();
-		await db.proxy("select a from t", [], "all").catch(() => {});
-		await db.proxy("select nope from t", [], "all").catch(() => {});
-		await db.proxy("insert into t values (?, ?)", [3, "z"], "run");
+		const held = connections.get(db).statements;
+		await db.proxy("select a from t", [], "all");
+		expect(held.size).toBe(0);
+		await db.proxy("create unique index t_a on t(a)", [], "run");
+		await expect(db.proxy("insert into t values (?, ?)", [1, "dup"], "run")).rejects.toBeInstanceOf(sqlite.error);
+		expect(held.size).toBe(0);
+		await expect(db.proxy("select nope from t", [], "all")).rejects.toBeInstanceOf(sqlite.error);
+		expect(held.size).toBe(0);
 		expect(() => db.execute("drop table t")).not.toThrow();
 	});
 });

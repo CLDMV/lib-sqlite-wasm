@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T16:42:18-08:00 (1796517738)
+ *	@Last modified time: 2026-12-05T16:53:10-08:00 (1796518390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -71,6 +71,40 @@ describe("drizzle(db.proxy)", () => {
 			{ users: { id: 1, name: "ada" }, posts: { id: 1, author: 1, title: "one" } },
 			{ users: { id: 1, name: "ada" }, posts: { id: 2, author: 1, title: "two" } }
 		]);
+	});
+});
+
+describe("sqlite-proxy transaction() over db.proxy", () => {
+	const wrap = (db) => proxied((sql, params, method) => db.proxy(sql, params, method));
+
+	it("commits, with awaits between statements", async () => {
+		const db = await open();
+		const orm = wrap(db);
+		await orm.transaction(async (tx) => {
+			await tx.insert(users).values({ name: "ada" });
+			expect(db.info.transaction).toBe(true);
+			await tx.insert(users).values({ name: "grace" });
+		});
+		expect(db.info.transaction).toBe(false);
+		expect(await orm.select().from(users).orderBy(users.id)).toEqual([
+			{ id: 1, name: "ada" },
+			{ id: 2, name: "grace" }
+		]);
+	});
+
+	it("rolls back when the callback throws partway through", async () => {
+		const db = await open();
+		const orm = wrap(db);
+		await orm.insert(users).values({ name: "before" });
+		await expect(
+			orm.transaction(async (tx) => {
+				await tx.insert(users).values({ name: "ada" });
+				await tx.insert(users).values({ name: "grace" });
+				throw new Error("stop");
+			})
+		).rejects.toThrow("stop");
+		expect(db.info.transaction).toBe(false);
+		expect(await orm.select().from(users)).toEqual([{ id: 1, name: "before" }]);
 	});
 });
 

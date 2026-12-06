@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T16:42:14-08:00 (1796517734)
+ *	@Last modified time: 2026-12-05T16:53:07-08:00 (1796518387)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -155,7 +155,7 @@ export class database {
 	/**
 	 * Drizzle's `sqlite-proxy` callback over this connection, the same as the worker client's: `drizzle(db.proxy)` from
 	 * `drizzle-orm/sqlite-proxy` gives an asynchronous Drizzle database. It resolves `{ rows }`: positional arrays for
-	 * `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. Failures reject with `sqlite.error`.
+	 * `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. SQLite failures reject with `sqlite.error`; binding and usage errors reject with `TypeError` or `RangeError`, as on the client.
 	 * For a synchronous Drizzle database use `drizzle(db)` from `@cldmv/sqlite-wasm/drizzle`.
 	 */
 	readonly proxy: proxy;
