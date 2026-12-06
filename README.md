@@ -17,19 +17,18 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.3.0 (December 2026)
+### Latest: v0.4.0 (December 2026)
 
-- **File storage is correct under failure, and the engine is much faster** — `VACUUM INTO`, `db.attach()` and `db.backup()` now write their targets through real storage instead of a silent in-memory no-op, a full disk reports `SQLITE_FULL` like native SQLite, and directory fsyncs only fire when SQLite asks. Keyed reads run ~8x faster than node-sqlite3-wasm, range scans 1.6–2.9x, joins 1.7x, batched transactions at parity, and the `synchronous=OFF` path ~2x at autocommit — the full three-engine matrix (including native `node:sqlite`) is on the new [benchmarks page](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/BENCHMARKS.md).
-- **Opt-in kind-aware ordering, now with cheaper routes** — `sqlite.kinds.rank` orders a mixed column by kind in SQLite's own storage-class order (null, numbers, text, blobs), registered with one `db.fn.scalar()` call; nothing changes until you register it. New in this release: `sqlite.kinds.sql()` gives the same ranking as plain SQL (nothing registered, works with `trusted_schema` OFF), and a directly registered `kinds.rank` is answered from the stored value's storage class, without the value crossing into JavaScript.
-- **Node 18 support and sharper locking** — the runtime floor drops to Node 18 ([nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android; on Node 18 load with `import()`); an owner lock naming this process's own pid is taken over instead of blocking the open, a `SQLITE_BUSY` from the lock names its holder (`owner` and `folder` on the error), a new `wait` option separates the cross-process wait from the busy `timeout`, and `db.vacuum()` makes `VACUUM INTO` work on OPFS.
-- [View full v0.3.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md)
+- **`db.proxy` on the synchronous database** — `sqlite.open()` now returns a database with Drizzle's `sqlite-proxy` callback, the same one the worker client has, so `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy` gives an asynchronous Drizzle database in Node. Use it when every statement has to go through your own gate, or when transactions span awaits (run whole transactions one at a time: it is one connection). `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` stays synchronous.
+- **`proxy` typed for Drizzle** — `drizzle(client.proxy)` no longer fails TypeScript with TS2769; the `proxy` type on both the database and the client now matches what Drizzle's callback expects.
+- [View full v0.4.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md)
 
 ### Recent Releases
 
+- **v0.3.0** (December 2026) — file storage correct under failure (`VACUUM INTO`, attach and backup write real files, `SQLITE_FULL` on a full disk), much faster reads, opt-in `sqlite.kinds` ordering, `db.vacuum()`, the `wait` option and Node 18 support ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md))
 - **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 - **v0.2.2** (November 2026) — CI builds and tests on macOS, on Apple Silicon and Intel; no runtime code changes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.2.md))
 - **v0.2.1** (November 2026) — `dist/` is one minified file per source module instead of hashed chunks; same API ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.1.md))
-- **v0.2.0** (November 2026) — `bytes()` blob column for Drizzle that needs no `Buffer`, plus a design document ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.0.md))
 
 ## Contents
 
@@ -178,6 +177,7 @@ const db = await sqlite.open("app.sqlite3");
 | `await db.vacuum(target, { storage, schema }?)`         | Writes a compacted copy of the database (or an attached `schema`) into the new file `target`: `VACUUM INTO` with the target claimed on real storage first. Use it instead of a bare `VACUUM INTO` statement wherever files need preparing before SQLite opens them — in the browser (OPFS) a bare statement always fails with `SQLITE_CANTOPEN`; on Node both work. The target follows the same storage rule as `attach()`: this database's storage unless `options.storage` says otherwise, and files from a memory connection. Fails like `VACUUM INTO` when `target` already holds data. |
 | `db.serialize(schema?)`                                 | The database (or an attached schema) as a `Uint8Array` holding an SQLite file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `db.checkpoint(mode?)` (alias `db.ckpt`)                | Runs a WAL checkpoint; `mode` is `"passive"` (default), `"full"`, `"restart"` or `"truncate"`. Returns `{ busy, log, checkpointed }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `db.proxy(sql, params, method)`                         | Drizzle's `sqlite-proxy` callback over the connection; resolves `{ rows }` as the worker client's does. See [Drizzle](#drizzle).                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `db.close()`                                            | Finalizes every statement and closes the connection. A WAL database is checkpointed and its `-wal` file removed, so native SQLite can open it afterwards. Calling it again does nothing.                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `db.info.path`                                          | The path the database was opened with.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `db.info.storage`                                       | The storage driver in use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -478,7 +478,7 @@ A few things differ:
 - A `transaction()` callback receives `tx`, whose `prepare`, `execute` and `pragma` join the transaction. Calls made without awaiting in between go out as one batch, and a callback that never awaits mid-way costs a single message. A transaction started inside another becomes a savepoint, so a failure there undoes only the savepoint.
 - Calls made in the same tick travel as one message, and the host runs neighbouring independent statements inside one transaction so they share a single OPFS commit. Every call still gets its own result or error.
 - `db.backup(target, { schema, storage }?)` writes into the worker's storage unless `storage` says otherwise, `db.vacuum(target, { schema, storage }?)` does the same for a compacted copy (and is the way to run `VACUUM INTO` on OPFS, where the bare statement fails with `SQLITE_CANTOPEN`), and `db.serialize()` transfers the bytes from the worker.
-- `db.proxy(sql, params, method)` is a Drizzle `sqlite-proxy` callback over the connection.
+- `db.proxy(sql, params, method)` is a Drizzle `sqlite-proxy` callback over the connection, the same as the synchronous database's `db.proxy`.
 
 Using a database from the main thread only for tests or scratch work is fine with `storage: "memory"`, since OPFS is not available there.
 
@@ -543,6 +543,24 @@ db.transaction((tx) => {
 ```
 
 This goes through Drizzle's own better-sqlite3 session, so the query API is the one Drizzle documents for better-sqlite3: `.all()`, `.get()`, `.run()`, `.values()` and `db.transaction()` are synchronous. You do not need the native `better-sqlite3` package.
+
+### Asynchronous sessions with `db.proxy`
+
+Both a synchronous database and a worker client have `db.proxy(sql, params, method)`, Drizzle's `sqlite-proxy` callback. It resolves `{ rows }`: positional arrays for `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. SQLite failures reject with `sqlite.error`; binding and usage errors reject with `TypeError` or `RangeError`, as on the client. To get an asynchronous Drizzle database in Node, hand it to Drizzle's own `sqlite-proxy` driver:
+
+```js
+import sqlite from "@cldmv/sqlite-wasm";
+import { drizzle } from "drizzle-orm/sqlite-proxy";
+import * as schema from "./schema.js";
+
+const db = drizzle((await sqlite.open("app.sqlite3")).proxy, { schema });
+
+await db.select().from(schema.note);
+```
+
+This runs without the batch and transaction wiring of the wrapper below; `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` stays synchronous.
+
+A database is one connection, and Drizzle's `transaction()` over `sqlite-proxy` sends `BEGIN`, the statements and `COMMIT` as separate awaited calls. Any other query on the same `db` that runs in between lands inside that transaction, and a second concurrent `transaction()` fails with "cannot start a transaction within a transaction". Run whole transactions one at a time. `orm.batch()` is not available through `drizzle(db.proxy)`; use `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` for a synchronous session with transactions that cannot interleave.
 
 ### Asynchronous (browser main thread)
 

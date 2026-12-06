@@ -1,6 +1,6 @@
 {
 	"name": "@cldmv/sqlite-wasm",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "SQLite compiled to WebAssembly for Node.js and browsers, with file storage on disk and in OPFS",
 	"type": "module",
 	"license": "Apache-2.0",
@@ -131,7 +131,7 @@
 		"prepack": "npm run types:build && npm run build",
 		"prepare": "node -e \"import('./.githooks/install.mjs').catch(()=>{})\"",
 		"types:build": "tsc -p .configs/tsconfig.json --noCheck && fix-headers --config .configs/fix-headers.json --input types",
-		"types:check": "tsc -p .configs/tsconfig.json --noEmit",
+		"types:check": "tsc -p .configs/tsconfig.json --noEmit && tsc -p .configs/tsconfig.tests.json",
 		"pretest": "npm run build",
 		"test": "node tests/run-vitest.mjs && npm run test:cjs && npm run test:dist",
 		"test:cjs": "npm run build && node --test tests/cjs/entry.test.cjs tests/cjs/drizzle.test.cjs",
@@ -151,7 +151,10 @@
 	},
 	"overrides": {
 		"katex": ">=0.19.1 <1.0.0",
-		"minimatch": "^11.0.3"
+		"minimatch": "^11.0.10",
+		"@esbuild-kit/core-utils": {
+			"esbuild": "$esbuild"
+		}
 	},
 	"devDependencies": {
 		"@cldmv/configs": "^1.6.0",

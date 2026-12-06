@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:11-08:00 (1795642211)
+ *	@Last modified time: 2026-12-05T16:53:07-08:00 (1796518387)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@ import { type Connection, execute, failure, handle, inTransaction, prepareOne, q
 import { error } from "./error.mts";
 import { type fn, functions } from "./functions.mts";
 import { claim, connect, LOCK_TABLE, settings, targetStorage, type storage } from "./open.mts";
+import { plan, rowsOf, type proxy } from "./proxy.mts";
 import { statement } from "./statement.mts";
 import { transaction } from "./transaction.mts";
 import type { value } from "./values.mts";
@@ -151,6 +152,13 @@ export class database {
 	readonly fn: fn;
 	/** Path, storage and state. */
 	readonly info: info;
+	/**
+	 * Drizzle's `sqlite-proxy` callback over this connection, the same as the worker client's: `drizzle(db.proxy)` from
+	 * `drizzle-orm/sqlite-proxy` gives an asynchronous Drizzle database. It resolves `{ rows }`: positional arrays for
+	 * `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. SQLite failures reject with `sqlite.error`; binding and usage errors reject with `TypeError` or `RangeError`, as on the client.
+	 * For a synchronous Drizzle database use `drizzle(db)` from `@cldmv/sqlite-wasm/drizzle`.
+	 */
+	readonly proxy: proxy;
 
 	/** @internal Use `sqlite.open()`. */
 	constructor(connection: Connection) {
@@ -165,6 +173,16 @@ export class database {
 				query(connection, argument === undefined ? `PRAGMA ${pragmaName(name)}` : `PRAGMA ${pragmaName(name)}(${literal(argument)})`)
 		});
 		this.fn = functions(connection);
+		this.proxy = async (sql, params, method) => {
+			const { shape, first } = plan(method);
+			const compiled = this.prepare(sql);
+			try {
+				if (shape === "run") return rowsOf(method, compiled.run(params));
+				return rowsOf(method, first ? compiled.raw.get(params) : compiled.raw.all(params));
+			} finally {
+				compiled.close();
+			}
+		};
 		this.info = Object.freeze({
 			path: connection.path,
 			storage: connection.storage,
@@ -312,6 +330,9 @@ export class database {
 			}
 		} finally {
 			new database(destination).close();
+			// close() releases the target's files asynchronously (the OPFS driver drops its empty -wal there); `closed`
+			// is always a promise (open.mts starts it resolved), so waiting on it is harmless for a memory target.
+			await destination.closed;
 		}
 	}
 
