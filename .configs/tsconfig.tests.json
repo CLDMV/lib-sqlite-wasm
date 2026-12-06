@@ -1,0 +1,6 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": { "noEmit": true, "emitDeclarationOnly": false, "declaration": false, "rootDir": ".." },
+	"include": ["../tests/typecheck/**/*.mts"],
+	"exclude": ["../node_modules"]
+}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-05T16:42:16-08:00 (1796517736)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@
  */
 import { SQLITE_MISUSE } from "../core/constants.mts";
 import type { storage } from "../api/open.mts";
+import { plan, REMOTE, rowsOf, type proxy } from "../api/proxy.mts";
 import {
 	error,
 	revive,
@@ -119,7 +120,7 @@ export interface runner {
 }
 
 /** The drizzle `sqlite-proxy` callback. */
-export type proxy = (sql: string, params: unknown[], method: "run" | "all" | "values" | "get") => Promise<{ rows: unknown }>;
+export type { proxy };
 
 /** `db.fn` on the client: every method throws, since functions have to be registered in the worker. */
 export interface fn {
@@ -131,6 +132,8 @@ export interface fn {
 
 /** A connection to a database in a worker. */
 export interface database extends transaction {
+	/** Marks a client, which a synchronous database lacks even though both have `proxy`. */
+	readonly [REMOTE]: true;
 	transaction: runner;
 	tx: runner;
 	fn: fn;
@@ -457,13 +460,8 @@ function wrap(channel: link, opened: { path: string; storage: string; lock: stri
 	};
 
 	const proxy: proxy = async (sql, params, method) => {
-		const values = params as value[];
-		if (method === "run") {
-			await send({ op: "statement", sql, params: values, shape: "run", first: false });
-			return { rows: [] };
-		}
-		if (method === "get") return { rows: (await send({ op: "statement", sql, params: values, shape: "raw", first: true })) ?? null };
-		return { rows: await send({ op: "statement", sql, params: values, shape: "raw", first: false }) };
+		const { shape, first } = plan(method);
+		return rowsOf(method, await send({ op: "statement", sql, params: params as value[], shape, first }));
 	};
 
 	const unavailable = (): never => {
@@ -472,6 +470,7 @@ function wrap(channel: link, opened: { path: string; storage: string; lock: stri
 	const fn: fn = { scalar: unavailable, aggregate: unavailable, agg: unavailable, collation: unavailable };
 
 	return {
+		[REMOTE]: true,
 		prepare,
 		prep: prepare,
 		execute,
