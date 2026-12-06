@@ -1,11 +1,12 @@
 {
 	"version": 1,
-	"commit": "42f9579e3f3683e003f5c44f64b50c3fdd36ce66",
+	"commit": "bb53edbfbe0179a38bce992fd797c1bea93bbdc3",
 	"files": {
 		"src/api/connection.mts": {
 			"handle": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -58,6 +59,7 @@
 			"step": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -87,6 +89,7 @@
 			"compile": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -116,6 +119,7 @@
 			"each": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -145,6 +149,7 @@
 			"execute": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -174,6 +179,7 @@
 			"(anonymous_6)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -203,6 +209,7 @@
 			"prepareOne": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -232,6 +239,7 @@
 			"bind": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -261,6 +269,7 @@
 			"columnNames": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -290,6 +299,7 @@
 			"query": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -354,6 +364,7 @@
 			"folder": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/lock.test.vitest.mjs",
 				"tests/api/open.test.vitest.mjs",
@@ -365,6 +376,7 @@
 			"text": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -404,6 +416,7 @@
 			"constructor": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -499,6 +512,7 @@
 			"execute": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -550,6 +564,7 @@
 				"tests/worker/client.test.vitest.mjs"
 			],
 			"backup": [
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/lock.test.vitest.mjs",
 				"tests/api/wait.test.vitest.mjs",
@@ -569,6 +584,7 @@
 			"close": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -597,6 +613,7 @@
 			"(anonymous_27)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -625,6 +642,7 @@
 			"(anonymous_28)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -707,6 +725,7 @@
 			"functions": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -817,6 +836,7 @@
 			"resolveStorage": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -857,6 +877,7 @@
 			"settings": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -886,6 +907,7 @@
 			"configure": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -914,6 +936,7 @@
 			"claim": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -943,6 +966,7 @@
 			"(anonymous_5)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -972,6 +996,7 @@
 			"(anonymous_6)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1004,6 +1029,7 @@
 			"(anonymous_8)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1033,6 +1059,7 @@
 			"connect": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1098,6 +1125,7 @@
 			"open": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1146,6 +1174,7 @@
 			"runtime": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1175,6 +1204,7 @@
 			"(anonymous_2)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1210,7 +1240,6 @@
 				"tests/api/statement.test.vitest.mjs",
 				"tests/api/values.test.vitest.mjs",
 				"tests/drizzle/database-proxy.test.vitest.mjs",
-				"tests/drizzle/local.test.vitest.mjs",
 				"tests/drizzle/remote.test.vitest.mjs",
 				"tests/worker/client.test.vitest.mjs",
 				"tests/worker/engine.test.vitest.mjs",
@@ -1620,6 +1649,7 @@
 			"bindValue": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1698,6 +1728,7 @@
 			"isNamed": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1719,6 +1750,7 @@
 			"bindPlanOf": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1748,6 +1780,7 @@
 			"bindAll": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1777,6 +1810,7 @@
 			"readColumn": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1806,6 +1840,7 @@
 			"columnValue": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1897,6 +1932,7 @@
 			"createCallbackImports": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -1999,6 +2035,7 @@
 			"wasmCandidates": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2037,6 +2074,7 @@
 			"readWasm": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2075,6 +2113,7 @@
 			"isNode": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2113,6 +2152,7 @@
 			"loadSqliteModule": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2151,6 +2191,7 @@
 			"(anonymous_4)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2189,6 +2230,7 @@
 			"checkImports": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2227,6 +2269,7 @@
 			"instantiateSqlite": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2265,6 +2308,7 @@
 			"(anonymous_7)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2313,6 +2357,7 @@
 			"takeVfsError": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2345,6 +2390,7 @@
 			"constructor": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2386,6 +2432,7 @@
 			"bytes": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2427,6 +2474,7 @@
 			"view": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2466,6 +2514,7 @@
 			"readUtf8": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2504,6 +2553,7 @@
 			"readCString": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2544,6 +2594,7 @@
 			"writeCString": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2582,6 +2633,7 @@
 			"alloc": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2622,6 +2674,7 @@
 			"free": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2660,6 +2713,7 @@
 			"allocCString": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2702,6 +2756,7 @@
 			"provide": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2762,6 +2817,7 @@
 			"node": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2803,6 +2859,7 @@
 			"provideRandom": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2829,6 +2886,7 @@
 			"fillRandom": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2938,6 +2996,7 @@
 			"constructor": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -2968,6 +3027,7 @@
 			"persist": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/lock.test.vitest.mjs",
@@ -2987,6 +3047,7 @@
 			"register": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3017,6 +3078,7 @@
 			"(anonymous_3)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3047,6 +3109,7 @@
 			"route": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3076,6 +3139,7 @@
 			"(anonymous_5)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3105,6 +3169,7 @@
 			"(anonymous_6)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3134,6 +3199,7 @@
 			"open": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3163,6 +3229,7 @@
 			"delete": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3191,6 +3258,7 @@
 			"access": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3220,6 +3288,7 @@
 			"fullPathname": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3249,6 +3318,7 @@
 			"read": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3278,6 +3348,7 @@
 			"write": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3306,6 +3377,7 @@
 			"truncate": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3330,6 +3402,7 @@
 			"sync": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3358,6 +3431,7 @@
 			"size": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3387,6 +3461,7 @@
 			"lock": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3416,6 +3491,7 @@
 			"unlock": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3450,6 +3526,7 @@
 			"close": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3486,6 +3563,7 @@
 			"deviceCharacteristics": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3517,6 +3595,7 @@
 			"joinOffset": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3555,6 +3634,7 @@
 			"createVfsImports": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3594,6 +3674,7 @@
 			"(anonymous_2)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3632,6 +3713,7 @@
 			"(anonymous_3)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3670,6 +3752,7 @@
 			"(anonymous_4)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3708,6 +3791,7 @@
 			"(anonymous_5)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3746,6 +3830,7 @@
 			"(anonymous_6)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3784,6 +3869,7 @@
 			"(anonymous_7)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3821,6 +3907,7 @@
 			"(anonymous_8)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -3858,6 +3945,7 @@
 			"(anonymous_9)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3896,6 +3984,7 @@
 			"(anonymous_10)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3934,6 +4023,7 @@
 			"(anonymous_11)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -3972,6 +4062,7 @@
 			"(anonymous_12)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4010,6 +4101,7 @@
 			"(anonymous_13)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4048,6 +4140,7 @@
 			"(anonymous_14)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4086,6 +4179,7 @@
 			"(anonymous_15)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4123,6 +4217,7 @@
 			"(anonymous_16)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4160,6 +4255,7 @@
 			"(anonymous_17)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4189,6 +4285,7 @@
 			"(anonymous_18)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4218,6 +4315,7 @@
 			"(anonymous_19)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4254,6 +4352,7 @@
 			"(anonymous_20)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -4290,6 +4389,7 @@
 			"(anonymous_21)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4328,6 +4428,7 @@
 			"(anonymous_22)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4366,6 +4467,7 @@
 			"(anonymous_23)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4404,6 +4506,7 @@
 			"(anonymous_24)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4442,6 +4545,7 @@
 			"(anonymous_25)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4480,6 +4584,7 @@
 			"(anonymous_26)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4532,6 +4637,7 @@
 			"(anonymous_29)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4570,6 +4676,7 @@
 			"(anonymous_30)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4622,6 +4729,7 @@
 			"(anonymous_33)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4660,6 +4768,7 @@
 			"(anonymous_34)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4698,6 +4807,7 @@
 			"(anonymous_35)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4747,6 +4857,7 @@
 			"createWasiImports": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4787,6 +4898,7 @@
 			"random_get": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -4914,6 +5026,7 @@
 			"(anonymous_1)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -5799,6 +5912,7 @@
 			],
 			"(anonymous_2)": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5830,6 +5944,7 @@
 			],
 			"open": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5861,6 +5976,7 @@
 			],
 			"delete": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5892,6 +6008,7 @@
 			],
 			"access": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5924,6 +6041,7 @@
 			"fullPathname": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5956,6 +6074,7 @@
 			],
 			"read": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -5987,6 +6106,7 @@
 			],
 			"write": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6017,6 +6137,7 @@
 			],
 			"truncate": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6042,6 +6163,7 @@
 			],
 			"sync": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6071,6 +6193,7 @@
 			],
 			"size": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6102,6 +6225,7 @@
 			],
 			"lock": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6133,6 +6257,7 @@
 			],
 			"unlock": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6172,6 +6297,7 @@
 			],
 			"close": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6208,6 +6334,7 @@
 			],
 			"deviceCharacteristics": [
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6512,6 +6639,7 @@
 			"sharedMemory": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -6542,6 +6670,7 @@
 			"(anonymous_1)": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
 				"tests/api/kind-fast-path.test.vitest.mjs",
@@ -6584,6 +6713,7 @@
 				"tests/vfs/registry.test.vitest.mjs"
 			],
 			"install": [
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/open.test.vitest.mjs",
 				"tests/api/proxy.test.vitest.mjs",
@@ -6614,6 +6744,7 @@
 			"isStorage": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
@@ -6644,6 +6775,7 @@
 			"load": [
 				"tests/api/attach-failure.test.vitest.mjs",
 				"tests/api/attach-memory.test.vitest.mjs",
+				"tests/api/backup-release.test.vitest.mjs",
 				"tests/api/busy-owner.test.vitest.mjs",
 				"tests/api/database.test.vitest.mjs",
 				"tests/api/functions.test.vitest.mjs",
