@@ -330,6 +330,9 @@ export class database {
 			}
 		} finally {
 			new database(destination).close();
+			// close() releases the target's files asynchronously (the OPFS driver drops its empty -wal there); `closed`
+			// is always a promise (open.mts starts it resolved), so waiting on it is harmless for a memory target.
+			await destination.closed;
 		}
 	}
 
