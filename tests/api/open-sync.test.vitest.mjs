@@ -27,6 +27,9 @@ import { rejected, sqlite, thrown } from "./helpers.mjs";
 
 const CHILD = fileURLToPath(new URL("./lock-child.mjs", import.meta.url));
 
+/** Whether this system has /proc (process start times are read from it). */
+const hasProc = existsSync(`/proc/${process.pid}/stat`);
+
 const made = [];
 afterEach(() => {
 	for (const directory of made.splice(0)) rmSync(directory, { recursive: true, force: true });
@@ -190,7 +193,8 @@ describe("openSync lock outcomes match open()", () => {
 		});
 	}
 
-	it("a stale lock is judged by the process start time too: a reused pid with another start time is stale", async () => {
+	// The start time comes from /proc, which only Linux has; elsewhere a live pid stays live.
+	it.skipIf(!hasProc)("a stale lock is judged by the process start time too: a reused pid with another start time is stale", async () => {
 		await sqlite.ready();
 		const path = join(scratch(), "reused.db");
 		const folder = `${path}.lock`;
