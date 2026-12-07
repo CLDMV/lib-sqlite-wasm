@@ -502,20 +502,15 @@ function acquire(path: string, timeout: number): string | undefined {
 	return directory;
 }
 
-/** Like `acquire()`, for any lock directory, waiting without blocking the thread. False on timeout. */
-async function enter(directory: string, timeout: number, modes: modes = SHARED): Promise<boolean> {
+/** Like `acquire()` for any lock directory, but without waiting: false while a live owner holds it. */
+function enterNow(directory: string, modes: modes = SHARED): boolean {
 	const existing = owners.get(directory);
 	if (existing) {
 		existing.count++;
 		return true;
 	}
 	const record = self();
-	const deadline = Date.now() + timeout;
-	while (settle(directory, record, modes) === "busy") {
-		const left = deadline - Date.now();
-		if (left <= 0) return false;
-		await delay(Math.min(POLL_MS, left));
-	}
+	if (settle(directory, record, modes) === "busy") return false;
 	hold(directory, record);
 	return true;
 }
@@ -593,8 +588,32 @@ export class driver implements VfsDriver {
 	 */
 	async prepare(path: string, settings: preparation = {}): Promise<string> {
 		const name = resolve(path);
+		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
+		const deadline = Date.now() + timeout;
+		for (;;) {
+			try {
+				return this.#prepare(name, settings);
+			} catch (thrown) {
+				const left = deadline - Date.now();
+				// Another process holds the lock: look again until the wait runs out.
+				if (!(thrown instanceof error && thrown.number === SQLITE_BUSY) || left <= 0) throw thrown;
+				await delay(Math.min(POLL_MS, left));
+			}
+		}
+	}
+
+	/**
+	 * `prepare()` without waiting, for the synchronous open: takes the owner lock now, or fails with SQLITE_BUSY while
+	 * another live process holds it.
+	 */
+	prepareSync(path: string, settings: preparation = {}): string {
+		return this.#prepare(resolve(path), settings);
+	}
+
+	/** One attempt at taking the owner lock for `name`; throws SQLITE_BUSY while another live process holds it. */
+	#prepare(name: string, settings: preparation): string {
 		try {
-			return await this.#prepare(name, settings);
+			return this.#lock(name, settings);
 		} catch (thrown) {
 			if (thrown instanceof error) throw thrown;
 			// The lock folder couldn't be made at all (a missing parent folder, a file in the way).
@@ -602,14 +621,13 @@ export class driver implements VfsDriver {
 		}
 	}
 
-	async #prepare(name: string, settings: preparation): Promise<string> {
+	#lock(name: string, settings: preparation): string {
 		const existing = preparations.get(name);
 		if (existing) {
-			if (existing.directory !== undefined) await enter(existing.directory, 0);
+			if (existing.directory !== undefined) enterNow(existing.directory);
 			existing.count++;
 			return name;
 		}
-		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
 		const requested = settings.lock ?? "beside";
 		let kind = requested;
 		let directory: string | undefined;
@@ -617,7 +635,7 @@ export class driver implements VfsDriver {
 			if (requested === "beside") {
 				directory = `${name}.lock`;
 				try {
-					if (!(await enter(directory, timeout))) throw busy(name, directory);
+					if (!enterNow(directory)) throw busy(name, directory);
 				} catch (thrown) {
 					if (!UNWRITABLE.has((thrown as NodeJS.ErrnoException).code as string)) throw thrown;
 					kind = "temp";
@@ -631,7 +649,7 @@ export class driver implements VfsDriver {
 					mkdirSync(parent, { recursive: true });
 					directory = hashed(parent, name);
 				}
-				if (!(await enter(directory, timeout, kind === "temp" ? PRIVATE : SHARED))) throw busy(name, directory);
+				if (!enterNow(directory, kind === "temp" ? PRIVATE : SHARED)) throw busy(name, directory);
 			}
 		}
 		preparations.set(name, { kind, directory, count: 1, created: statSync(name, { throwIfNoEntry: false }) === undefined });

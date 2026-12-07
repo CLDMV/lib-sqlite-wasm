@@ -39,6 +39,8 @@ export interface Runtime {
 }
 
 let shared: Promise<Runtime> | undefined;
+/** The runtime once it has finished loading. */
+let ready: Runtime | undefined;
 let source: () => Promise<WebAssembly.Module> = loadSqliteModule;
 
 /**
@@ -56,7 +58,13 @@ export function runtime(): Promise<Runtime> {
 	shared ??= source().then(async (module) => {
 		const router = new VfsRouter(sharedMemory());
 		const instance = await instantiateSqlite(module, router);
-		return { instance, router, pending: undefined };
+		ready = { instance, router, pending: undefined };
+		return ready;
 	});
 	return shared;
+}
+
+/** The runtime when it has already finished loading, else undefined. */
+export function loadedRuntime(): Runtime | undefined {
+	return ready;
 }
