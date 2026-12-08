@@ -381,6 +381,10 @@ try {
 
 Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is one class across every entry, so an error thrown through `@cldmv/sqlite-wasm/worker` (where it is also `client.error`) or the Drizzle driver is an `instanceof sqlite.error` too.
 
+### ALTER TABLE and a column named `rowid`
+
+SQLite 3.54 refuses `ALTER TABLE t ADD COLUMN rowid INTEGER` (and the same for `oid` and `_rowid_`) with `cannot add rowid alias: rowid`, and likewise refuses to drop a column of that name or rename one to or from it, on any table that has a hidden rowid. Earlier SQLite versions accepted the statement, so code written against `node:sqlite` 3.53 or older can fail here. The check is SQLite's own, not something this package adds. To get a column named `rowid` that shadows the hidden one, declare it in `CREATE TABLE` (`create table t(a, rowid integer)`); `_rowid_` still reaches the hidden rowid. A `WITHOUT ROWID` table has no hidden rowid and is not affected.
+
 ### Aliases
 
 | Name                                               | Alias        |
