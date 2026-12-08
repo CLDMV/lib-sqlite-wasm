@@ -218,6 +218,12 @@ The wait is bounded, a takeover removes the directory only after verifying it st
 
 The cost is deliberate. The lock and its bookkeeping add roughly 0.12 ms to an open+close cycle that a lock-free engine (the shipped `node-sqlite3-wasm`) completes in about 0.08 ms (`scripts/bench/open-close.mjs` measures it). What that buys is the failure modes it prevents: two processes interleaving writes into a database that nothing else arbitrates, a crashed holder locking a database permanently, and a lock destroyed by accident. SQLite compiled for wasm inherits none of that, because there are no `fcntl` locks to inherit.
 
+### Synchronous open
+
+`openSync()` exists for callers that open databases from inside a synchronous call. Only three things in `open()` are asynchronous: loading the wasm runtime, the storage driver and the process helper (once per process), waiting for a lock that another process holds, and polling for it. `ready()` does the first; `openSync()` runs the rest without waiting, so a held lock is an immediate `SQLITE_BUSY`, which is why it requires `timeout: 0` (the default for it).
+
+Both entry points share the same code: `connect()` and `connectSync()` differ only in how they get the runtime and driver and in the lock steps, and the open itself (`attach()`), the connection settings (`configure()`), the `"db"` lock rows (`others()`, `markSync()`) and the owner-lock attempt (`#prepare()` in the fs driver) are one implementation. The async `prepare()` is a loop of the same single attempt with a sleep between tries. Stale-lock judgement (pid and process start time) was already synchronous `process.kill` and `/proc` reads, so both paths use it unchanged.
+
 ### Lock option
 
 On Node, the `lock` option of `sqlite.open()` picks where the owner lock lives. Browsers always use the real lock (the database's Web Lock plus the browser's exclusive sync access handles) and ignore it.

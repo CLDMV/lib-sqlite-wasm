@@ -28,7 +28,7 @@ const dist = path.resolve(__dirname, "..", "..", "dist");
 test("dist/index.cjs re-exports dist/index.mjs", () => {
 	const cjs = require(path.join(dist, "index.cjs"));
 	// Node's require(esm) adds __esModule when the module has a default export.
-	assert.deepEqual(Object.keys(cjs).sort(), ["__esModule", "default", "err", "error", "kinds", "open"]);
+	assert.deepEqual(Object.keys(cjs).sort(), ["__esModule", "default", "err", "error", "kinds", "open", "openSync", "ready"]);
 	assert.equal(cjs.default.open, cjs.open);
 	assert.equal(cjs.err, cjs.error);
 	assert.equal(cjs.kinds.rank(null), 0);

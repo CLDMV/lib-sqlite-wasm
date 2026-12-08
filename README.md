@@ -97,6 +97,21 @@ const sqlite = require("@cldmv/sqlite-wasm");
 const db = await sqlite.open(":memory:");
 ```
 
+### Opening synchronously
+
+In Node, `sqlite.openSync(path, options?)` opens a database without a promise, for code that has to open one from inside a synchronous call (a migration pass, a registration hook). Await `sqlite.ready()` once first; it loads the wasm runtime, the file storage driver and the process helper that `openSync()` reads from.
+
+```js
+await sqlite.ready(); // once, at startup
+const db = sqlite.openSync("app.sqlite3"); // later, anywhere
+```
+
+`openSync()` takes the same options as `open()` and returns the same `database`, with the same owner lock, stale-lock takeover and hot-journal handling. It never waits, so a database another live process has open fails at once with `SQLITE_BUSY`. These throw:
+
+- calling it before `ready()` has finished (a first `open()` loads only part of what it needs, so it doesn't count);
+- a `storage` other than files: `":memory:"`, `"memory"` and `"opfs"` aren't allowed;
+- a `timeout` or `wait` above 0. `timeout` defaults to 0 here, not 5000.
+
 ### Browser
 
 A persistent database lives in OPFS and OPFS's synchronous handles only exist in dedicated workers, so the database runs in a worker and the page talks to it through an async client. The worker file is three lines:
@@ -133,11 +148,13 @@ import sqlite from "@cldmv/sqlite-wasm";
 // or: import { open, error, err } from "@cldmv/sqlite-wasm";
 ```
 
-| Member                              | Description                                                            |
-| ----------------------------------- | ---------------------------------------------------------------------- |
-| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                         |
-| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                               |
-| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering). |
+| Member                              | Description                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                                            |
+| `sqlite.ready()`                    | Node only. Resolves once `openSync()` has what it needs loaded.                           |
+| `sqlite.openSync(path, options?)`   | Node only. Opens a database at once; see [Opening synchronously](#opening-synchronously). |
+| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                                                  |
+| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering).                    |
 
 #### Open options
 

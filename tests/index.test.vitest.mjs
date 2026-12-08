@@ -18,7 +18,7 @@ import sqlite, { err, error, open } from "@cldmv/sqlite-wasm";
 
 describe("package entry", () => {
 	it("default-exports sqlite with open, error (alias err) and kinds", () => {
-		expect(Object.keys(sqlite).sort()).toEqual(["err", "error", "kinds", "open"]);
+		expect(Object.keys(sqlite).sort()).toEqual(["err", "error", "kinds", "open", "openSync", "ready"]);
 		expect(sqlite.open).toBe(open);
 		expect(sqlite.error).toBe(error);
 		expect(sqlite.err).toBe(sqlite.error);
