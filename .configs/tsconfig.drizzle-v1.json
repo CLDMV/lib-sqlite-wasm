@@ -1,0 +1,14 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"emitDeclarationOnly": false,
+		"declaration": false,
+		"paths": {
+			"drizzle-orm": ["../node_modules/drizzle-orm-v1/index.d.ts"],
+			"drizzle-orm/*": ["../node_modules/drizzle-orm-v1/*.d.ts"]
+		}
+	},
+	"include": ["../src/**/*.mts", "../tests/typecheck-drizzle-v1/**/*.mts"],
+	"exclude": ["../node_modules"]
+}
