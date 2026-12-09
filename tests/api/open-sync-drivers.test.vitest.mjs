@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/sqlite-wasm
  *	@Filename: tests/api/open-sync-drivers.test.vitest.mjs
- *	@Date: 2026-12-07T20:00:00-08:00 (1796702400)
+ *	@Date: 2026-12-07T19:25:37-08:00 (1796700337)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T20:00:00-08:00 (1796702400)
+ *	@Last modified time: 2026-12-08T23:51:29-08:00 (1796802689)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
