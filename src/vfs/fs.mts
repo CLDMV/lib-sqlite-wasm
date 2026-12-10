@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T18:46:24-08:00 (1796870784)
+ *	@Last modified time: 2026-12-09T19:37:14-08:00 (1796873834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -622,7 +622,6 @@ export function reclaim(directory: string, modes: modes = SHARED): void {
 	if (found === undefined || found.hostname !== host() || alive(found)) return;
 	if (claim(join(directory, "reap"), directory, self(), modes) !== "held") return;
 	// Only while it is still the owner we judged; otherwise somebody took it over first.
-	/* v8 ignore else -- that takeover is a race between our read and our claim, which the suite can't hold open */
 	if (same(readOwner(directory), found)) remove(directory, directory);
 	else remove(join(directory, "reap"), directory);
 }
