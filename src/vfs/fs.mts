@@ -150,6 +150,8 @@ interface owner {
 	pid: number;
 	hostname: string;
 	started: string;
+	/** Tells this lock from every other one, including one written in the same millisecond. */
+	id?: string;
 	/** Which module instance (the process's main thread or one of its worker threads) took the lock. */
 	instance?: string;
 	/** When the holding process started, in ms since the epoch (from its uptime; the same in every thread). */
@@ -331,6 +333,7 @@ function readOwner(directory: string): owner | undefined {
 			(parsed.pid as number) > 0 &&
 			typeof parsed.hostname === "string" &&
 			typeof parsed.started === "string" &&
+			(parsed.id === undefined || typeof parsed.id === "string") &&
 			(parsed.instance === undefined || typeof parsed.instance === "string") &&
 			(parsed.since === undefined || Number.isFinite(parsed.since)) &&
 			(parsed.ticks === undefined || typeof parsed.ticks === "string")
@@ -419,7 +422,7 @@ function alive(record: owner): boolean {
 
 /** Whether two owner records (either possibly missing) describe the same lock. */
 function same(a: owner | undefined, b: owner | undefined): boolean {
-	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.instance === b?.instance;
+	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.id === b?.id && a?.instance === b?.instance;
 }
 
 /** Removes a lock directory: renamed away first, so its path is free at once, then deleted. */
@@ -568,7 +571,14 @@ function locate(entry: held): string | undefined {
 
 /** A fresh owner record for this process. */
 function self(): owner {
-	const record: owner = { pid: process.pid, hostname: host(), started: new Date().toISOString(), instance, since: since() };
+	const record: owner = {
+		pid: process.pid,
+		hostname: host(),
+		started: new Date().toISOString(),
+		id: randomBytes(8).toString("hex"),
+		instance,
+		since: since()
+	};
 	const own = ticks();
 	if (own !== undefined) record.ticks = own;
 	return record;
