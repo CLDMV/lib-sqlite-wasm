@@ -162,14 +162,14 @@
 		"@cldmv/fix-headers": "^2.6.4",
 		"@cldmv/jsonv": "^1.2.5",
 		"@cldmv/prettier-plugin-jsonv": "^1.2.5",
-		"@cldmv/vitest-runner": "^1.11.7",
+		"@cldmv/vitest-runner": "^2.0.0",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.1.1",
 		"@eslint/markdown": "^9.0.0",
 		"@types/node": "^26.6.10",
-		"@vitest/browser-playwright": "^5.1.1",
-		"@vitest/coverage-v8": "^5.1.1",
+		"@vitest/browser-playwright": "^5.1.2",
+		"@vitest/coverage-v8": "^5.1.2",
 		"drizzle-kit": "^0.31.11",
 		"drizzle-orm": "^0.45.4",
 		"drizzle-orm-v1": "npm:drizzle-orm@^1.0.0-rc.6",
@@ -181,6 +181,6 @@
 		"semver": "^7.8.6",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.74.0",
-		"vitest": "^5.1.1"
+		"vitest": "^5.1.2"
 	}
 }
