@@ -506,24 +506,29 @@ function identify(directory: string): string | undefined {
 
 /** Records a lock directory this process now holds. */
 function hold(directory: string, record: owner): held {
-	// Before the descriptor is opened: nothing after it can throw, so neither it nor the lock folder can leak.
-	const identity = identify(directory);
-	let fd: number | undefined;
-	// Linux can say where an open directory is now, which is how a lock whose folder was renamed is found again.
+	const entry: held = { record, count: 1, directory, identity: identify(directory), fd: undefined };
+	owners.add(entry);
+	onExit();
+	return entry;
+}
+
+/**
+ * Keeps a "beside" lock's folder open (Linux), so that if the database's folder is renamed, `/proc/self/fd` still says
+ * where the lock folder is now. Only a lock named after the database's own path moves with a rename, and only those are
+ * followed: the "temp" and folder kinds are named by a hash and stay where they are. A lock that is already followed (a
+ * shared one) is left as it is.
+ */
+function follow(entry: held | undefined, directory: string): void {
 	/* v8 ignore else -- the other platforms can't resolve a descriptor to a path; CI runs on Linux. */
-	if (process.platform === "linux") {
+	if (entry !== undefined && entry.fd === undefined && process.platform === "linux") {
 		try {
-			fd = openSync(directory, "r");
+			entry.fd = openSync(directory, "r");
 			/* v8 ignore next 3 -- reachable when the process is out of file descriptors, which the suite can't provoke; the lock
 			   is still taken and only a rename of its folder then leaves the folder behind (taken over later as stale). */
 		} catch {
 			// Best effort.
 		}
 	}
-	const entry: held = { record, count: 1, directory, identity, fd };
-	owners.add(entry);
-	onExit();
-	return entry;
 }
 
 /** Whether `entry`'s lock is the one in `directory`, the folder `identity` (undefined when unknown) names. */
@@ -562,7 +567,6 @@ function share(directory: string): held | undefined {
 /** Where `entry`'s lock directory is now, or undefined when it can't be found holding this process's record. */
 function locate(entry: held): string | undefined {
 	if (same(readOwner(entry.directory), entry.record)) return entry.directory;
-	/* v8 ignore next -- only off Linux, or when the process was out of file descriptors at the time (see hold()). */
 	if (entry.fd === undefined) return undefined;
 	try {
 		const moved = readlinkSync(`/proc/self/fd/${entry.fd}`);
@@ -702,7 +706,6 @@ function release(entry: held, all = false): void {
 	// Only remove the directory while it is still ours, wherever a rename has put it.
 	const directory = locate(entry);
 	if (directory !== undefined) remove(directory, directory);
-	/* v8 ignore else -- no descriptor only off Linux, or when the process was out of descriptors at the time (see hold()). */
 	if (entry.fd !== undefined) closeSync(entry.fd);
 }
 
@@ -830,6 +833,7 @@ export class driver implements VfsDriver {
 				directory = `${name}.lock`;
 				try {
 					lock = enterNow(directory);
+					follow(lock, directory);
 					if (lock === undefined) throw busy(name, directory);
 				} catch (thrown) {
 					if (!UNWRITABLE.has((thrown as NodeJS.ErrnoException).code as string)) throw thrown;
@@ -941,6 +945,7 @@ export class driver implements VfsDriver {
 					return SQLITE_BUSY;
 				}
 				entry.lock = lock;
+				follow(lock, `${path}.lock`);
 			}
 			const prep = flags & SQLITE_OPEN_MAIN_DB ? preparations.get(path) : undefined;
 			if (prep !== undefined) {
