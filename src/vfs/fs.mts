@@ -179,6 +179,8 @@ interface handle {
 	deleteOnClose: boolean;
 	/** The owner lock, for a main database. */
 	lock?: held;
+	/** The lock on the file's identity that a "temp" or custom-folder database takes besides its path-named one. */
+	identity?: held;
 	/** The file's device and inode: what the in-process SQLite lock levels are keyed by (a rename keeps them). */
 	key: string;
 	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
@@ -592,14 +594,13 @@ function settle(directory: string, record: owner, modes: modes = SHARED): "held"
 	}
 }
 
-/** Takes the owner lock for the database at `path` (beside it); undefined when another process kept it for `timeout` ms. */
-function acquire(path: string, timeout: number): held | undefined {
-	const directory = `${path}.lock`;
+/** Takes the owner lock in `directory`; undefined when another process kept it for `timeout` ms. */
+function acquire(directory: string, timeout: number, modes: modes = SHARED): held | undefined {
 	const existing = share(directory);
 	if (existing) return existing;
 	const record = self();
 	const deadline = Date.now() + timeout;
-	while (settle(directory, record) === "busy") {
+	while (settle(directory, record, modes) === "busy") {
 		const left = deadline - Date.now();
 		if (left <= 0) return undefined;
 		sleep(Math.min(POLL_MS, left));
@@ -860,16 +861,28 @@ export class driver implements VfsDriver {
 				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
-				const lock = acquire(path, this.#wait);
+				const lock = acquire(`${path}.lock`, this.#wait);
 				if (lock === undefined) {
 					closeSync(fd);
 					return SQLITE_BUSY;
 				}
 				entry.lock = lock;
 			}
-			// Remember which file this preparation is for.
 			const prep = flags & SQLITE_OPEN_MAIN_DB ? preparations.get(path) : undefined;
-			if (prep !== undefined && prep.file === undefined) prep.file = identify(path);
+			if (prep !== undefined) {
+				// Remember which file this preparation is for.
+				if (prep.file === undefined) prep.file = identify(path);
+				// A "temp" or custom-folder lock is named after the path, which a renamed folder changes; one named after the
+				// file isn't. Taking both makes a second owner of the moved file refuse, wherever it opens it from.
+				if (prep.directory !== undefined && prep.kind !== "beside") {
+					const folder = join(dirname(prep.directory), createHash("sha256").update(`inode:${entry.key}`).digest("hex"));
+					entry.identity = acquire(folder, this.#wait, prep.kind === "temp" ? PRIVATE : SHARED);
+					if (entry.identity === undefined) {
+						closeSync(fd);
+						return SQLITE_BUSY;
+					}
+				}
+			}
 		} catch (error) {
 			closeSync(fd);
 			throw error;
@@ -1014,6 +1027,7 @@ export class driver implements VfsDriver {
 		// A delete-on-close file is scratch space: its directory entry never needs to survive a crash.
 		if (entry.deleteOnClose) rmSync(entry.path, { force: true });
 		if (entry.lock) release(entry.lock);
+		if (entry.identity) release(entry.identity);
 		return SQLITE_OK;
 	}
 
