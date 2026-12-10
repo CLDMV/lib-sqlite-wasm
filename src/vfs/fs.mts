@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:26:48-08:00 (1796866008)
+ *	@Last modified time: 2026-12-09T17:30:03-08:00 (1796866203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,6 +141,8 @@ interface prepared {
 	count: number;
 	/** Whether the file didn't exist when the lock was first taken, so an empty one after a failure is this library's own. */
 	created: boolean;
+	/** The database file's device and inode once known (when prepared, or when SQLite first opens it). */
+	file: string | undefined;
 }
 
 /** The contents of `owner.json`. */
@@ -191,6 +193,11 @@ function host(): string {
 const owners = new Set<held>();
 /** Databases `prepare()` set up, by resolved path; shared by every driver object in the process. */
 const preparations = new Map<string, prepared>();
+/**
+ * The preparation each `prepare()` call's options object made, so `release()` can give back that one even when a newer
+ * preparation has since taken the name (a new database at the path a renamed one used to have).
+ */
+const claims = new WeakMap<object, prepared>();
 /** SQLite lock levels per file (device and inode), then per file id; shared by every driver object in the process. */
 const levels = new Map<string, Map<number, number>>();
 /** Whether the exit handler that releases owner locks and removes the temporary-file folder is registered. */
@@ -654,6 +661,16 @@ function fileKey(fd: number, path: string): string {
 	return stats.ino === 0n ? path : `${stats.dev}:${stats.ino}`;
 }
 
+/**
+ * Whether the preparation `entry` for `name` still describes what is at that path: the lock folder is still where it
+ * took it (a renamed database folder takes its `.lock` along) and the database file is still the one SQLite opened.
+ * When either has moved, the path belongs to a different database now, which needs its own lock.
+ */
+function stillHolds(name: string, entry: prepared): boolean {
+	if (entry.lock?.identity !== undefined && identify(entry.directory as string) !== entry.lock.identity) return false;
+	return entry.file === undefined || identify(name) === entry.file;
+}
+
 /** The lock-level table for the file `key`. */
 function table(key: string): Map<number, number> {
 	let found = levels.get(key);
@@ -720,9 +737,10 @@ export class driver implements VfsDriver {
 
 	#lock(name: string, settings: preparation): string {
 		const existing = preparations.get(name);
-		if (existing) {
+		if (existing && stillHolds(name, existing)) {
 			if (existing.lock !== undefined) existing.lock.count++;
 			existing.count++;
+			claims.set(settings, existing);
 			return name;
 		}
 		const requested = settings.lock ?? "beside";
@@ -752,14 +770,25 @@ export class driver implements VfsDriver {
 				if (lock === undefined) throw busy(name, directory);
 			}
 		}
-		preparations.set(name, { kind, directory, lock, count: 1, created: statSync(name, { throwIfNoEntry: false }) === undefined });
+		const made: prepared = {
+			kind,
+			directory,
+			lock,
+			count: 1,
+			created: statSync(name, { throwIfNoEntry: false }) === undefined,
+			file: identify(name)
+		};
+		// A preparation that no longer fits the name (see stillHolds) stays with the claims that made it; the name is the new one's.
+		preparations.set(name, made);
+		claims.set(settings, made);
 		return name;
 	}
 
 	/** Drops what `prepare()` took for `name`. */
-	release(name: string, discard = false): void {
-		const entry = preparations.get(name);
+	release(name: string, discard = false, claim?: object): void {
+		const entry = (claim === undefined ? undefined : claims.get(claim)) ?? preparations.get(name);
 		if (!entry) return;
+		if (claim !== undefined) claims.delete(claim);
 		// Only the last claim on a file this library created may remove it, and only while still empty: a file the caller
 		// made is theirs to keep.
 		if (discard && entry.created && entry.count === 1) {
@@ -767,7 +796,7 @@ export class driver implements VfsDriver {
 			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
 		}
 		if (entry.lock !== undefined) release(entry.lock);
-		if (--entry.count === 0) preparations.delete(name);
+		if (--entry.count === 0 && preparations.get(name) === entry) preparations.delete(name);
 	}
 
 	/** The lock kind in effect for a prepared `name` ("beside" for a file opened without `prepare()`). */
@@ -816,6 +845,9 @@ export class driver implements VfsDriver {
 				}
 				entry.lock = lock;
 			}
+			// Remember which file this preparation is for.
+			const prep = flags & SQLITE_OPEN_MAIN_DB ? preparations.get(path) : undefined;
+			if (prep !== undefined && prep.file === undefined) prep.file = identify(path);
 		} catch (error) {
 			closeSync(fd);
 			throw error;

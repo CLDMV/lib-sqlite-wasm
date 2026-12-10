@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-09T17:30:03-08:00 (1796866203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,7 +65,8 @@ export interface StorageDriver extends VfsDriver {
 	prepare?(path: string, options: DriverOptions): Promise<string>;
 	/** Like `prepare()`, without waiting: fails with SQLITE_BUSY at once while another process holds the file. */
 	prepareSync?(path: string, options: DriverOptions): string;
-	release?(name: string, discard?: boolean): unknown;
+	/** `claim` is the options object `prepare()` was given: it says which of several preparations of one name to give back. */
+	release?(name: string, discard?: boolean, claim?: object): unknown;
 	held?(name: string): string;
 }
 
