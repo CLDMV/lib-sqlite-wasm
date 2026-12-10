@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T18:06:36-08:00 (1796868396)
+ *	@Last modified time: 2026-12-09T18:46:28-08:00 (1796870788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,9 +45,8 @@ describe.each(["temp", "custom"])("lock folder kind: %s", (kind) => {
 			renameSync(before, join(dir, "cells"));
 			const path = join(dir, "cells", "db");
 			const driver = create({ timeout: 0 });
-			const name = await driver.prepare(path, { lock });
-			expect(driver.open(name, 5_000_001, READWRITE_CREATE_MAIN)).toBe(BUSY);
-			driver.release(name);
+			// The file exists, so the lock named after it is taken (and refused) while preparing.
+			await expect(driver.prepare(path, { lock })).rejects.toMatchObject({ number: BUSY });
 			worker.postMessage("close");
 			expect(await message(worker)).toEqual({ closed: true });
 			const again = await driver.prepare(path, { lock });

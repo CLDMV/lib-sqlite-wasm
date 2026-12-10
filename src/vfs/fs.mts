@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:30:03-08:00 (1796866203)
+ *	@Last modified time: 2026-12-09T18:46:24-08:00 (1796870784)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	constants,
 	existsSync,
 	fdatasyncSync,
+	readdirSync,
 	lstatSync,
 	mkdtempSync,
 	fstatSync,
@@ -143,6 +144,8 @@ interface prepared {
 	created: boolean;
 	/** The database file's device and inode once known (when prepared, or when SQLite first opens it). */
 	file: string | undefined;
+	/** The lock on that file's identity taken at prepare time ("temp" and folder kinds, for a file that already exists). */
+	guard: held | undefined;
 }
 
 /** The contents of `owner.json`. */
@@ -594,6 +597,40 @@ function settle(directory: string, record: owner, modes: modes = SHARED): "held"
 	}
 }
 
+/** How many identity-lock folders one open looks at when it sweeps a lock root for dead owners. */
+const SWEEP_LIMIT = 8;
+
+/**
+ * The folder of the lock named after a file's identity (`key`: device and inode) under `parent`. The host name is part
+ * of the name: a lock folder shared between hosts is read by all of them, and device and inode numbers of different
+ * hosts' files can be equal.
+ */
+export function identityFolder(parent: string, key: string, hostName: string = host()): string {
+	return join(parent, `inode-${createHash("sha256").update(`inode:${hostName}:${key}`).digest("hex")}`);
+}
+
+/**
+ * Removes a few identity-lock folders under `parent` whose owner is a dead process on this host: a crashed process leaves
+ * its folder behind, and nothing else would reclaim it unless the same file were opened again. Only what the ordinary
+ * takeover accepts as stale is removed (a live owner, or one on another host, is left alone), and at most SWEEP_LIMIT
+ * folders are looked at per call, starting at a random one, so no open pays for a big folder.
+ */
+function sweep(parent: string, modes: modes): void {
+	const names = readdirSync(parent).filter((name) => name.startsWith("inode-"));
+	const start = Math.floor(Math.random() * names.length);
+	for (let at = 0; at < Math.min(SWEEP_LIMIT, names.length); at++) {
+		const directory = join(parent, names[(start + at) % names.length] as string);
+		try {
+			// Taking a stale lock over is what removes it; a lock somebody holds comes back undefined.
+			const taken = enterNow(directory, modes);
+			if (taken !== undefined) release(taken);
+			/* v8 ignore next 3 -- a folder that can't be read or removed (permissions, a racing remover) is skipped; the suite can't provoke it */
+		} catch {
+			// Best effort: the open goes on.
+		}
+	}
+}
+
 /** Takes the owner lock in `directory`; undefined when another process kept it for `timeout` ms. */
 function acquire(directory: string, timeout: number, modes: modes = SHARED): held | undefined {
 	const existing = share(directory);
@@ -758,11 +795,12 @@ export class driver implements VfsDriver {
 		const existing = preparations.get(name);
 		if (existing && stillHolds(name, existing)) {
 			if (existing.lock !== undefined) existing.lock.count++;
+			if (existing.guard !== undefined) existing.guard.count++;
 			existing.count++;
 			claims.set(settings, existing);
 			return name;
 		}
-		// Before any lock is taken: nothing after the lock can throw, so a lock can't be left held by a failed preparation.
+		// Before any lock is taken, so a failure reading them can't leave a lock held by a failed preparation.
 		const created = missing(name);
 		const file = identify(name);
 		const requested = settings.lock ?? "beside";
@@ -792,13 +830,30 @@ export class driver implements VfsDriver {
 				if (lock === undefined) throw busy(name, directory);
 			}
 		}
+		// A "temp" or folder lock is named after the path, which a renamed folder changes; a second lock named after the file
+		// isn't. For a file that exists it is taken here, so waiting for it is the asynchronous wait and a refusal names the
+		// holder; a file SQLite is about to create gets it in open(), when it exists.
+		let guard: held | undefined;
+		if (directory !== undefined && kind !== "beside" && file !== undefined) {
+			const parent = dirname(directory);
+			const modes = kind === "temp" ? PRIVATE : SHARED;
+			const folder = identityFolder(parent, file);
+			guard = enterNow(folder, modes);
+			if (guard === undefined) {
+				// A directory means the path-named lock was taken above.
+				release(lock as held);
+				throw busy(name, folder);
+			}
+			sweep(parent, modes);
+		}
 		const made: prepared = {
 			kind,
 			directory,
 			lock,
 			count: 1,
 			created,
-			file
+			file,
+			guard
 		};
 		// A preparation that no longer fits the name (see stillHolds) stays with the claims that made it; the name is the new one's.
 		preparations.set(name, made);
@@ -819,6 +874,7 @@ export class driver implements VfsDriver {
 			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
 		}
 		if (entry.lock !== undefined) release(entry.lock);
+		if (entry.guard !== undefined) release(entry.guard);
 		if (--entry.count === 0 && preparations.get(name) === entry) preparations.delete(name);
 	}
 
@@ -872,15 +928,17 @@ export class driver implements VfsDriver {
 			if (prep !== undefined) {
 				// Remember which file this preparation is for.
 				if (prep.file === undefined) prep.file = identify(path);
-				// A "temp" or custom-folder lock is named after the path, which a renamed folder changes; one named after the
-				// file isn't. Taking both makes a second owner of the moved file refuse, wherever it opens it from.
-				if (prep.directory !== undefined && prep.kind !== "beside") {
-					const folder = join(dirname(prep.directory), createHash("sha256").update(`inode:${entry.key}`).digest("hex"));
-					entry.identity = acquire(folder, this.#wait, prep.kind === "temp" ? PRIVATE : SHARED);
+				// The lock named after the file's identity (see #lock) is already held when the file existed at prepare time and
+				// still is that file; a file created since, or replaced, gets it now.
+				if (prep.directory !== undefined && prep.kind !== "beside" && (prep.guard === undefined || prep.file !== entry.key)) {
+					const parent = dirname(prep.directory);
+					const modes = prep.kind === "temp" ? PRIVATE : SHARED;
+					entry.identity = acquire(identityFolder(parent, entry.key), this.#wait, modes);
 					if (entry.identity === undefined) {
 						closeSync(fd);
 						return SQLITE_BUSY;
 					}
+					sweep(parent, modes);
 				}
 			}
 		} catch (error) {
