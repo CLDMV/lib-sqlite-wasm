@@ -22,7 +22,8 @@
  *      WAL mode only opens in exclusive mode (SQLite then keeps the WAL index in heap memory). Setting it first covers
  *      both a requested WAL journal and an existing file that is already in WAL mode.
  *   2. `PRAGMA journal_mode` (skipped for read-only connections, which can't change it).
- *   3. If the resulting mode isn't WAL, `PRAGMA locking_mode = NORMAL`, so a rollback-journal connection releases its
+ *   3. If the resulting mode isn't WAL, `PRAGMA locking_mode = NORMAL` and one trivial read (the lock the first two
+ *      steps took is only dropped when a read transaction ends), so a rollback-journal connection releases its
  *      locks between transactions as usual.
  *   4. `PRAGMA synchronous`, `PRAGMA foreign_keys`.
  */
@@ -170,7 +171,12 @@ export function settings(path: unknown, options: unknown): Settings {
 function configure(connection: Connection, resolved: Settings): void {
 	execute(connection, "PRAGMA locking_mode = EXCLUSIVE");
 	const [row] = query(connection, resolved.readonly ? "PRAGMA journal_mode" : `PRAGMA journal_mode = ${resolved.journal}`);
-	if ((row as { journal_mode: string }).journal_mode !== "wal") execute(connection, "PRAGMA locking_mode = NORMAL");
+	if ((row as { journal_mode: string }).journal_mode !== "wal") {
+		execute(connection, "PRAGMA locking_mode = NORMAL");
+		// Leaving EXCLUSIVE mode doesn't drop the lock the journal_mode read took; SQLite lets go when the next read
+		// transaction ends. Run that transaction now, so an idle connection holds no lock between statements.
+		execute(connection, "SELECT 1 FROM sqlite_schema LIMIT 1");
+	}
 	execute(connection, `PRAGMA synchronous = ${resolved.sync}; PRAGMA foreign_keys = ${resolved.foreign ? "ON" : "OFF"}`);
 }
 
