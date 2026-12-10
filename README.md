@@ -21,6 +21,7 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 - **`sqlite.openSync()`** — opens a database without a promise in Node, for code that has to open one from inside a synchronous call. Await `sqlite.ready()` once at startup, then call `openSync()` anywhere. It takes the same options as `open()` and returns the same `database`, but it never waits: a database another live process has open fails at once with `SQLITE_BUSY`.
 - **drizzle-orm 1.0 support** — the `@cldmv/sqlite-wasm/drizzle` entry works with drizzle-orm 1.0 as well as 0.45, and the peer range is now `^0.45.0 || ^1.0.0-rc.1`, so `npm install` no longer fails for 1.0 users. On 1.0 the wrapper takes `relations` in place of `schema`.
+- **Owner lock fixes** — a fresh connection's `journal_mode` read no longer leaves a lock behind, the lock folder is released through the handle and shared by file identity, a database opened at a path a renamed one used to have gets a new lock, and temp and custom-folder databases are locked by file identity too, with a sweep of dead owners' folders.
 - [View full v0.5.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md)
 
 ### Recent Releases
