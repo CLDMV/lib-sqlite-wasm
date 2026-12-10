@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:11-08:00 (1795642211)
+ *	@Last modified time: 2026-12-09T17:30:02-08:00 (1796866202)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,8 @@
  *      WAL mode only opens in exclusive mode (SQLite then keeps the WAL index in heap memory). Setting it first covers
  *      both a requested WAL journal and an existing file that is already in WAL mode.
  *   2. `PRAGMA journal_mode` (skipped for read-only connections, which can't change it).
- *   3. If the resulting mode isn't WAL, `PRAGMA locking_mode = NORMAL`, so a rollback-journal connection releases its
+ *   3. If the resulting mode isn't WAL, `PRAGMA locking_mode = NORMAL` and one trivial read (the lock the first two
+ *      steps took is only dropped when a read transaction ends), so a rollback-journal connection releases its
  *      locks between transactions as usual.
  *   4. `PRAGMA synchronous`, `PRAGMA foreign_keys`.
  */
@@ -170,7 +171,12 @@ export function settings(path: unknown, options: unknown): Settings {
 function configure(connection: Connection, resolved: Settings): void {
 	execute(connection, "PRAGMA locking_mode = EXCLUSIVE");
 	const [row] = query(connection, resolved.readonly ? "PRAGMA journal_mode" : `PRAGMA journal_mode = ${resolved.journal}`);
-	if ((row as { journal_mode: string }).journal_mode !== "wal") execute(connection, "PRAGMA locking_mode = NORMAL");
+	if ((row as { journal_mode: string }).journal_mode !== "wal") {
+		execute(connection, "PRAGMA locking_mode = NORMAL");
+		// Leaving EXCLUSIVE mode doesn't drop the lock the journal_mode read took; SQLite lets go when the next read
+		// transaction ends. Run that transaction now, so an idle connection holds no lock between statements.
+		execute(connection, "SELECT 1 FROM sqlite_schema LIMIT 1");
+	}
 	execute(connection, `PRAGMA synchronous = ${resolved.sync}; PRAGMA foreign_keys = ${resolved.foreign ? "ON" : "OFF"}`);
 }
 
@@ -189,7 +195,7 @@ export interface Claim {
 export async function claim(shared: Runtime, storage: StorageKind, options: DriverOptions): Promise<Claim> {
 	const driver = await load(storage, options);
 	const name = driver.prepare ? await driver.prepare(options.path, options) : options.path;
-	return link(shared, storage, driver, name);
+	return link(shared, storage, driver, name, options);
 }
 
 /** `claim()` for a driver module `ready()` loaded: takes the lock without waiting. */
@@ -197,14 +203,14 @@ export function claimSync(shared: Runtime, storage: StorageKind, options: Driver
 	const driver = loadSync(storage, options);
 	if (driver.prepare && !driver.prepareSync) throw new error(`storage "${storage}" can't be opened with openSync()`, SQLITE_CANTOPEN);
 	const name = driver.prepareSync ? driver.prepareSync(options.path, options) : options.path;
-	return link(shared, storage, driver, name);
+	return link(shared, storage, driver, name, options);
 }
 
 /** Routes the prepared `name` to its driver; the claim's `release()` undoes the route, then the driver's `release` hook. */
-function link(shared: Runtime, storage: StorageKind, driver: StorageDriver, name: string): Claim {
+function link(shared: Runtime, storage: StorageKind, driver: StorageDriver, name: string, options: DriverOptions): Claim {
 	const free = (discard = false): Promise<void> =>
 		// A driver's release failure has nowhere to go (close is synchronous); the promise only says when it is done.
-		Promise.resolve(driver.release?.(name, discard)).then(
+		Promise.resolve(driver.release?.(name, discard, options)).then(
 			() => {},
 			() => {}
 		);
