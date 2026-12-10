@@ -487,11 +487,10 @@ function identify(directory: string): string | undefined {
 	let stats;
 	try {
 		stats = statSync(directory, { bigint: true, throwIfNoEntry: false });
-		/* v8 ignore start -- a stat failing for another reason than a missing entry (EACCES, EIO) is real, but the suite can't provoke it; the path then counts as unknown */
 	} catch {
+		// Another reason than a missing entry (a folder that can't be searched, say): the path counts as unknown.
 		return undefined;
 	}
-	/* v8 ignore stop */
 	if (stats === undefined) return undefined;
 	/* v8 ignore next -- some Windows and network file systems report inode 0; CI runs on Linux with real inodes. */
 	return stats.ino === 0n ? undefined : `${stats.dev}:${stats.ino}`;
@@ -661,6 +660,15 @@ function fileKey(fd: number, path: string): string {
 	return stats.ino === 0n ? path : `${stats.dev}:${stats.ino}`;
 }
 
+/** Whether nothing exists at `path` (a path that can't be searched isn't known to be missing). */
+function missing(path: string): boolean {
+	try {
+		return statSync(path, { throwIfNoEntry: false }) === undefined;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Whether the preparation `entry` for `name` still describes what is at that path: the lock folder is still where it
  * took it (a renamed database folder takes its `.lock` along) and the database file is still the one SQLite opened.
@@ -743,6 +751,9 @@ export class driver implements VfsDriver {
 			claims.set(settings, existing);
 			return name;
 		}
+		// Before any lock is taken: nothing after the lock can throw, so a lock can't be left held by a failed preparation.
+		const created = missing(name);
+		const file = identify(name);
 		const requested = settings.lock ?? "beside";
 		let kind = requested;
 		let directory: string | undefined;
@@ -775,8 +786,8 @@ export class driver implements VfsDriver {
 			directory,
 			lock,
 			count: 1,
-			created: statSync(name, { throwIfNoEntry: false }) === undefined,
-			file: identify(name)
+			created,
+			file
 		};
 		// A preparation that no longer fits the name (see stillHolds) stays with the claims that made it; the name is the new one's.
 		preparations.set(name, made);
@@ -791,7 +802,8 @@ export class driver implements VfsDriver {
 		if (claim !== undefined) claims.delete(claim);
 		// Only the last claim on a file this library created may remove it, and only while still empty: a file the caller
 		// made is theirs to keep.
-		if (discard && entry.created && entry.count === 1) {
+		// A preparation another one has displaced from the name isn't for the file there now.
+		if (discard && entry.created && entry.count === 1 && (preparations.get(name) === entry || identify(name) === entry.file)) {
 			const stats = statSync(name, { throwIfNoEntry: false });
 			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
 		}
