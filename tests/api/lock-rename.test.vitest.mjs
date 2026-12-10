@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/sqlite-wasm
+ *	@Filename: tests/api/lock-rename.test.vitest.mjs
+ *	@Date: 2026-12-09T17:16:39-08:00 (1796865399)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T17:26:49-08:00 (1796866009)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview A database whose folder is renamed while it is open: the lock folder moves with it, so the handle
  * releases the folder it really holds and a second open of the new path shares the lock by file identity, not by path.
  */
@@ -22,7 +37,8 @@ function setup() {
 }
 
 describe("lock after the folder is renamed under an open handle", () => {
-	it("removes the lock folder where it now is when the handle closes", async () => {
+	// Finding a moved folder to remove needs /proc/self/fd, so only Linux removes it on close (see the next test for the rest).
+	it.skipIf(process.platform !== "linux")("removes the lock folder where it now is when the handle closes", async () => {
 		const { before, after } = setup();
 		const db = await sqlite.open(join(before, "cells.sqlite"), { lock: "beside", journal: "delete" });
 		db.execute("create table t (x); insert into t values (1)");
@@ -94,5 +110,24 @@ describe("lock after the folder is renamed under an open handle", () => {
 		const second = await rejected(sqlite.open(join(after, "cells.sqlite"), { timeout: 0, journal: "delete" }));
 		expect(second.number).toBe(5);
 		db.close();
+	});
+
+	it("leaves the moved folder behind where no descriptor can find it, and the next open takes it over as stale", async () => {
+		const { before, after } = setup();
+		const real = Object.getOwnPropertyDescriptor(process, "platform");
+		Object.defineProperty(process, "platform", { value: "darwin" });
+		try {
+			const db = await sqlite.open(join(before, "cells.sqlite"), { lock: "beside", journal: "delete" });
+			db.execute("create table t (x)");
+			renameSync(before, after);
+			db.close();
+			expect(existsSync(join(after, "cells.sqlite.lock"))).toBe(true);
+			const next = await sqlite.open(join(after, "cells.sqlite"), { lock: "beside", journal: "delete", timeout: 0 });
+			expect(next.info.lock).toBe("beside");
+			next.close();
+			expect(existsSync(join(after, "cells.sqlite.lock"))).toBe(false);
+		} finally {
+			Object.defineProperty(process, "platform", real);
+		}
 	});
 });

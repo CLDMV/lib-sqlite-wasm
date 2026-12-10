@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-09T17:26:48-08:00 (1796866008)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -475,9 +475,16 @@ function claim(directory: string, root: string, record: owner, modes: modes): at
 	return "retry";
 }
 
-/** A directory's device and inode as one string, or undefined when it can't be read (or the file system has no inodes). */
+/** A path's device and inode as one string, or undefined when it can't be read (or the file system has no inodes). Never throws. */
 function identify(directory: string): string | undefined {
-	const stats = statSync(directory, { bigint: true, throwIfNoEntry: false });
+	let stats;
+	try {
+		stats = statSync(directory, { bigint: true, throwIfNoEntry: false });
+		/* v8 ignore start -- a stat failing for another reason than a missing entry (EACCES, EIO) is real, but the suite can't provoke it; the path then counts as unknown */
+	} catch {
+		return undefined;
+	}
+	/* v8 ignore stop */
 	if (stats === undefined) return undefined;
 	/* v8 ignore next -- some Windows and network file systems report inode 0; CI runs on Linux with real inodes. */
 	return stats.ino === 0n ? undefined : `${stats.dev}:${stats.ino}`;
@@ -485,6 +492,8 @@ function identify(directory: string): string | undefined {
 
 /** Records a lock directory this process now holds. */
 function hold(directory: string, record: owner): held {
+	// Before the descriptor is opened: nothing after it can throw, so neither it nor the lock folder can leak.
+	const identity = identify(directory);
 	let fd: number | undefined;
 	// Linux can say where an open directory is now, which is how a lock whose folder was renamed is found again.
 	/* v8 ignore else -- the other platforms can't resolve a descriptor to a path; CI runs on Linux. */
@@ -497,7 +506,7 @@ function hold(directory: string, record: owner): held {
 			// Best effort.
 		}
 	}
-	const entry: held = { record, count: 1, directory, identity: identify(directory), fd };
+	const entry: held = { record, count: 1, directory, identity, fd };
 	owners.add(entry);
 	onExit();
 	return entry;
@@ -513,8 +522,9 @@ function matches(entry: held, directory: string, identity: string | undefined): 
 	// Still where it was taken: only that path leads to it (another path to the same folder, such as a symlink, doesn't
 	// share it; the lock is then refused as held, not mistaken for stale).
 	if (there === entry.identity) return entry.directory === directory;
-	// Its folder has been renamed: the same folder under a new path is still this lock.
-	return entry.identity === identity;
+	// Its folder has been renamed: the same folder under a new path is still this lock. The owner record has to agree too,
+	// so an inode number a file system handed out again (off Linux) isn't taken for it.
+	return entry.identity === identity && same(readOwner(directory), entry.record);
 }
 
 /**
@@ -783,14 +793,15 @@ export class driver implements VfsDriver {
 		}
 		if (opened === undefined) return SQLITE_CANTOPEN;
 		const { fd, created } = opened;
-		const entry: handle = {
-			fd,
-			path,
-			key: fileKey(fd, path),
-			deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0,
-			dirSync: false
-		};
+		let entry: handle;
 		try {
+			entry = {
+				fd,
+				path,
+				key: fileKey(fd, path),
+				deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0,
+				dirSync: false
+			};
 			// A newly created journal's directory entry becomes durable with the journal's first sync — the one-time
 			// DIRSYNC of SQLite's unix VFS (os_unix.c). Until SQLite syncs, nothing makes a directory entry durable:
 			// at synchronous=OFF the pager never syncs, and the file may not survive a crash, exactly as upstream.

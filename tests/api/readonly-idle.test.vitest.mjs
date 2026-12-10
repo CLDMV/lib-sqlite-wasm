@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/sqlite-wasm
+ *	@Filename: tests/api/readonly-idle.test.vitest.mjs
+ *	@Date: 2026-12-09T17:16:20-08:00 (1796865380)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T17:26:50-08:00 (1796866010)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview An idle connection holds no SQLite lock between statements: a freshly opened read-only connection that
  * shares the owner lock must not block the writer's COMMIT or schema change before it has run anything.
  */
