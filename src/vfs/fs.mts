@@ -513,7 +513,7 @@ function hold(directory: string, record: owner): held {
 	/* v8 ignore else -- the other platforms can't resolve a descriptor to a path; CI runs on Linux. */
 	if (process.platform === "linux") {
 		try {
-			fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+			fd = openSync(directory, "r");
 			/* v8 ignore next 3 -- reachable when the process is out of file descriptors, which the suite can't provoke; the lock
 			   is still taken and only a rename of its folder then leaves the folder behind (taken over later as stale). */
 		} catch {
