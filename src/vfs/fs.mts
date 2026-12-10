@@ -609,24 +609,43 @@ export function identityFolder(parent: string, key: string, hostName: string = h
 	return join(parent, `inode-${createHash("sha256").update(`inode:${hostName}:${key}`).digest("hex")}`);
 }
 
+/** The name of an identity-lock folder; not the `.tmp` and `.dead` folders another process is building or removing. */
+const IDENTITY_NAME = /^inode-[0-9a-f]{64}$/;
+
+/**
+ * Takes over the lock folder `directory` when it exists, its owner record reads back, and the owner is a dead process on
+ * this host: the same stale takeover `claim()` does (through a `reap` lock inside it), but it never creates the folder.
+ * A folder that is missing, unreadable, held by a live owner or on another host is left alone.
+ */
+export function reclaim(directory: string, modes: modes = SHARED): void {
+	const found = readOwner(directory);
+	if (found === undefined || found.hostname !== host() || alive(found)) return;
+	if (claim(join(directory, "reap"), directory, self(), modes) !== "held") return;
+	// Only while it is still the owner we judged; otherwise somebody took it over first.
+	/* v8 ignore else -- that takeover is a race between our read and our claim, which the suite can't hold open */
+	if (same(readOwner(directory), found)) remove(directory, directory);
+	else remove(join(directory, "reap"), directory);
+}
+
 /**
  * Removes a few identity-lock folders under `parent` whose owner is a dead process on this host: a crashed process leaves
- * its folder behind, and nothing else would reclaim it unless the same file were opened again. Only what the ordinary
- * takeover accepts as stale is removed (a live owner, or one on another host, is left alone), and at most SWEEP_LIMIT
- * folders are looked at per call, starting at a random one, so no open pays for a big folder.
+ * its folder behind, and nothing else would reclaim it unless the same file were opened again. At most SWEEP_LIMIT
+ * folders are looked at per call, starting at a random one, so no open pays for a big folder. It is best effort and
+ * never throws: a folder that can't be read or taken over (permissions, a racing remover) is skipped.
  */
 function sweep(parent: string, modes: modes): void {
-	const names = readdirSync(parent).filter((name) => name.startsWith("inode-"));
+	let names: string[];
+	try {
+		names = readdirSync(parent).filter((name) => IDENTITY_NAME.test(name));
+	} catch {
+		return;
+	}
 	const start = Math.floor(Math.random() * names.length);
 	for (let at = 0; at < Math.min(SWEEP_LIMIT, names.length); at++) {
-		const directory = join(parent, names[(start + at) % names.length] as string);
 		try {
-			// Taking a stale lock over is what removes it; a lock somebody holds comes back undefined.
-			const taken = enterNow(directory, modes);
-			if (taken !== undefined) release(taken);
-			/* v8 ignore next 3 -- a folder that can't be read or removed (permissions, a racing remover) is skipped; the suite can't provoke it */
+			reclaim(join(parent, names[(start + at) % names.length] as string), modes);
 		} catch {
-			// Best effort: the open goes on.
+			// Skipped; the open goes on.
 		}
 	}
 }

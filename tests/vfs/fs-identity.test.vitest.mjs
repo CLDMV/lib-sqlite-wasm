@@ -17,13 +17,13 @@
  * @fileoverview The lock named after a database file's identity: its folder name carries the host, dead owners' folders
  * are swept (a few per open), and a file SQLite creates or finds replaced gets it when it opens the file.
  */
-import { linkSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, plantLock, scratch } from "./fs-helpers.mjs";
-import { create, identityFolder } from "../../src/vfs/fs.mts";
+import { create, identityFolder, reclaim } from "../../src/vfs/fs.mts";
 
 const READWRITE_CREATE_MAIN = 0x2 | 0x4 | 0x100;
 const [OK, BUSY] = [0, 5];
@@ -138,6 +138,87 @@ describe("a file that appears between prepare and open", () => {
 			await message(worker);
 		} finally {
 			await worker.terminate();
+		}
+	});
+});
+
+describe("what the sweep leaves alone", () => {
+	it("keeps another process's in-progress .tmp and .dead folders", async () => {
+		const dir = scratch();
+		const locks = join(dir, "locks");
+		const path = join(dir, "db");
+		writeFileSync(path, "");
+		const tmp = join(locks, `${fake(7)}.99999-abcdef123456.tmp`);
+		const dead = join(locks, `${fake(8)}.99999-abcdef123456.dead`);
+		mkdirSync(tmp, { recursive: true });
+		mkdirSync(dead, { recursive: true });
+		plantLock(join(locks, fake(9)));
+		const driver = create({ timeout: 0 });
+		const name = await driver.prepare(path, { lock: locks });
+		expect(existsSync(tmp)).toBe(true);
+		expect(existsSync(dead)).toBe(true);
+		expect(existsSync(join(locks, fake(9)))).toBe(false);
+		driver.release(name);
+	});
+
+	it("never creates a folder that isn't there, and takes over only a dead owner", () => {
+		const dir = scratch();
+		const missing = join(dir, "locks", fake(1));
+		mkdirSync(join(dir, "locks"));
+		reclaim(missing);
+		expect(existsSync(missing)).toBe(false);
+		const live = join(dir, "locks", fake(2));
+		plantLock(live, { hostname: hostname(), pid: process.pid });
+		const foreign = join(dir, "locks", fake(3));
+		plantLock(foreign, { hostname: "other-host.example", pid: 1 });
+		const unreadable = join(dir, "locks", fake(4));
+		mkdirSync(unreadable);
+		const dead = join(dir, "locks", fake(5));
+		plantLock(dead);
+		// A dead owner whose takeover somebody else is already doing (a live `reap` inside) is left to them.
+		const taking = join(dir, "locks", fake(6));
+		plantLock(taking);
+		plantLock(join(taking, "reap"), { hostname: hostname(), pid: process.pid });
+		for (const each of [live, foreign, unreadable, taking, dead]) reclaim(each);
+		expect([live, foreign, unreadable, taking].map((each) => existsSync(each))).toEqual([true, true, true, true]);
+		expect(existsSync(dead)).toBe(false);
+	});
+
+	it.skipIf(process.getuid?.() === 0)("is skipped when the lock folder can't be read, and the open still works", async () => {
+		const dir = scratch();
+		const locks = join(dir, "locks");
+		mkdirSync(locks);
+		const path = join(dir, "db");
+		writeFileSync(path, "");
+		chmodSync(locks, 0o300);
+		const driver = create({ timeout: 0 });
+		try {
+			const name = await driver.prepare(path, { lock: locks });
+			expect(driver.open(name, 6_000_004, READWRITE_CREATE_MAIN)).toBe(OK);
+			driver.close(6_000_004);
+			driver.release(name);
+			chmodSync(locks, 0o700);
+			expect(readdirSync(locks)).toEqual([]);
+		} finally {
+			chmodSync(locks, 0o700);
+		}
+	});
+
+	it.skipIf(process.getuid?.() === 0)("skips a dead owner's folder it can't take over", async () => {
+		const dir = scratch();
+		const locks = join(dir, "locks");
+		const path = join(dir, "db");
+		writeFileSync(path, "");
+		const stuck = join(locks, fake(1));
+		plantLock(stuck);
+		chmodSync(stuck, 0o555);
+		const driver = create({ timeout: 0 });
+		try {
+			const name = await driver.prepare(path, { lock: locks });
+			expect(existsSync(stuck)).toBe(true);
+			driver.release(name);
+		} finally {
+			chmodSync(stuck, 0o755);
 		}
 	});
 });
