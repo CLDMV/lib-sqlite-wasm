@@ -1,6 +1,6 @@
 {
 	"name": "@cldmv/sqlite-wasm",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "SQLite compiled to WebAssembly for Node.js and browsers, with file storage on disk and in OPFS",
 	"type": "module",
 	"license": "Apache-2.0",
@@ -162,7 +162,7 @@
 		"@cldmv/fix-headers": "^2.6.4",
 		"@cldmv/jsonv": "^1.2.5",
 		"@cldmv/prettier-plugin-jsonv": "^1.2.5",
-		"@cldmv/vitest-runner": "^2.0.2",
+		"@cldmv/vitest-runner": "^2.1.0",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.1.1",
