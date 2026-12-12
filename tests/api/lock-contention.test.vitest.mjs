@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T18:46:24-08:00 (1796870784)
+ *	@Last modified time: 2026-12-11T18:56:17-08:00 (1797044177)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,13 +47,18 @@ describe("a hard link to a database another process holds", () => {
 				proc.on("exit", () => reject(new Error("the child exited before opening")));
 			});
 			linkSync(a, b);
-			let ticks = 0;
-			const timer = setInterval(() => ticks++, 50);
-			const started = Date.now();
+			const stamps = [];
+			const timer = setInterval(() => stamps.push(performance.now()), 50);
+			const started = performance.now();
 			const thrown = await rejected(sqlite.open(b, { lock: "temp", journal: "delete", timeout: 600 }));
+			const ended = performance.now();
 			clearInterval(timer);
-			expect(Date.now() - started).toBeGreaterThanOrEqual(500);
-			expect(ticks).toBeGreaterThan(5);
+			expect(ended - started).toBeGreaterThanOrEqual(500);
+			// A synchronous wait would hold the thread for the whole 600 ms timeout: no gap between ticks may come near that.
+			const times = [started, ...stamps, ended];
+			const longest = Math.max(...times.slice(1).map((t, i) => t - times[i]));
+			expect(longest).toBeLessThan(300);
+			expect(stamps.length).toBeGreaterThanOrEqual(2);
 			expect(thrown.number).toBe(5);
 			expect(thrown.owner?.pid).toBe(proc.pid);
 			expect(typeof thrown.folder).toBe("string");
