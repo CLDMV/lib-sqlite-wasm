@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-09T19:37:14-08:00 (1796873834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,7 +24,10 @@
  *   host is stale and gets taken over; a live owner makes the open wait up to `wait` ms (`timeout` when `wait` is not given) and then fail with
  *   SQLITE_BUSY. Node has no fcntl locks, which is why this exists; native SQLite doesn't know about it.
  * - Within the process, the lock levels SQLite asks for (shared, reserved, pending, exclusive) are tracked in JS per
- *   file, shared by every driver object, so two connections in one process arbitrate like they would on disk.
+ *   file (by device and inode, so a renamed folder doesn't split them), shared by every driver object, so two connections in
+ *   one process arbitrate like they would on disk. A `<db>.lock/` that moves with a renamed folder is still the one this process
+ *   holds: another open of the new path shares it, and closing removes it where it now is (found through the directory kept
+ *   open, `/proc/self/fd`, so on Linux only; elsewhere the moved folder is left and the next open takes it over as stale).
  *
  * Taking over a stale lock is itself serialized: the taker first claims `<db>.lock/reap` (the same kind of lock, one
  * level down), checks that the stale owner is still the one it saw, and only then removes the directory. Two takers
@@ -51,6 +54,7 @@ import {
 	constants,
 	existsSync,
 	fdatasyncSync,
+	readdirSync,
 	lstatSync,
 	mkdtempSync,
 	fstatSync,
@@ -60,6 +64,7 @@ import {
 	rmdirSync,
 	openSync,
 	readFileSync,
+	readlinkSync,
 	readSync,
 	renameSync,
 	rmSync,
@@ -132,9 +137,15 @@ export interface preparation {
 interface prepared {
 	kind: string;
 	directory: string | undefined;
+	/** The owner lock this preparation holds a reference to (none for "db"). */
+	lock: held | undefined;
 	count: number;
 	/** Whether the file didn't exist when the lock was first taken, so an empty one after a failure is this library's own. */
 	created: boolean;
+	/** The database file's device and inode once known (when prepared, or when SQLite first opens it). */
+	file: string | undefined;
+	/** The lock on that file's identity taken at prepare time ("temp" and folder kinds, for a file that already exists). */
+	guard: held | undefined;
 }
 
 /** The contents of `owner.json`. */
@@ -142,6 +153,8 @@ interface owner {
 	pid: number;
 	hostname: string;
 	started: string;
+	/** Tells this lock from every other one, including one written in the same millisecond. */
+	id?: string;
 	/** Which module instance (the process's main thread or one of its worker threads) took the lock. */
 	instance?: string;
 	/** When the holding process started, in ms since the epoch (from its uptime; the same in every thread). */
@@ -154,6 +167,12 @@ interface owner {
 interface held {
 	record: owner;
 	count: number;
+	/** Where the lock directory was last known to be; a "beside" lock moves when its folder is renamed. */
+	directory: string;
+	/** The lock directory's device and inode: the same folder under a new path is still this lock. */
+	identity: string | undefined;
+	/** Linux only: the lock directory held open, so `/proc/self/fd` can say where it is now. */
+	fd: number | undefined;
 }
 
 /** An open file. */
@@ -161,8 +180,12 @@ interface handle {
 	fd: number;
 	path: string;
 	deleteOnClose: boolean;
-	/** The owner-lock directory, for a main database. */
-	lock?: string;
+	/** The owner lock, for a main database. */
+	lock?: held;
+	/** The lock on the file's identity that a "temp" or custom-folder database takes besides its path-named one. */
+	identity?: held;
+	/** The file's device and inode: what the in-process SQLite lock levels are keyed by (a rename keeps them). */
+	key: string;
 	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
 	dirSync: boolean;
 }
@@ -173,11 +196,16 @@ function host(): string {
 	return (hostName ??= hostname());
 }
 
-/** Owner locks this process holds, by lock directory. */
-const owners = new Map<string, held>();
+/** Owner locks this process holds. */
+const owners = new Set<held>();
 /** Databases `prepare()` set up, by resolved path; shared by every driver object in the process. */
 const preparations = new Map<string, prepared>();
-/** SQLite lock levels per file path, then per file id; shared by every driver object in the process. */
+/**
+ * The preparation each `prepare()` call's options object made, so `release()` can give back that one even when a newer
+ * preparation has since taken the name (a new database at the path a renamed one used to have).
+ */
+const claims = new WeakMap<object, prepared>();
+/** SQLite lock levels per file (device and inode), then per file id; shared by every driver object in the process. */
 const levels = new Map<string, Map<number, number>>();
 /** Whether the exit handler that releases owner locks and removes the temporary-file folder is registered. */
 let exitHook = false;
@@ -205,7 +233,7 @@ function onExit(): void {
 	// Best effort: a normal exit releases every lock still held and removes the temporary files. A killed process leaves
 	// a stale lock (taken over later) and its private folder behind.
 	process.on("exit", () => {
-		for (const directory of [...owners.keys()]) release(directory, true);
+		for (const entry of [...owners]) release(entry, true);
 		if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
 		scratch = undefined;
 	});
@@ -310,6 +338,7 @@ function readOwner(directory: string): owner | undefined {
 			(parsed.pid as number) > 0 &&
 			typeof parsed.hostname === "string" &&
 			typeof parsed.started === "string" &&
+			(parsed.id === undefined || typeof parsed.id === "string") &&
 			(parsed.instance === undefined || typeof parsed.instance === "string") &&
 			(parsed.since === undefined || Number.isFinite(parsed.since)) &&
 			(parsed.ticks === undefined || typeof parsed.ticks === "string")
@@ -359,7 +388,7 @@ function ticks(): string | undefined {
 
 /** Whether this process holds the lock `record` describes, under any key (one database can be reached through several paths). */
 function holds(record: owner): boolean {
-	for (const entry of owners.values()) if (same(entry.record, record)) return true;
+	for (const entry of owners) if (same(entry.record, record)) return true;
 	return false;
 }
 
@@ -398,7 +427,7 @@ function alive(record: owner): boolean {
 
 /** Whether two owner records (either possibly missing) describe the same lock. */
 function same(a: owner | undefined, b: owner | undefined): boolean {
-	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.instance === b?.instance;
+	return a?.pid === b?.pid && a?.hostname === b?.hostname && a?.started === b?.started && a?.id === b?.id && a?.instance === b?.instance;
 }
 
 /** Removes a lock directory: renamed away first, so its path is free at once, then deleted. */
@@ -461,15 +490,104 @@ function claim(directory: string, root: string, record: owner, modes: modes): at
 	return "retry";
 }
 
-/** Records a lock directory this process now holds (or one more reference to it). */
-function hold(directory: string, record: owner): void {
-	owners.set(directory, { record, count: 1 });
+/** A path's device and inode as one string, or undefined when it can't be read (or the file system has no inodes). Never throws. */
+function identify(directory: string): string | undefined {
+	let stats;
+	try {
+		stats = statSync(directory, { bigint: true, throwIfNoEntry: false });
+	} catch {
+		// Another reason than a missing entry (a folder that can't be searched, say): the path counts as unknown.
+		return undefined;
+	}
+	if (stats === undefined) return undefined;
+	/* v8 ignore next -- some Windows and network file systems report inode 0; CI runs on Linux with real inodes. */
+	return stats.ino === 0n ? undefined : `${stats.dev}:${stats.ino}`;
+}
+
+/** Records a lock directory this process now holds. */
+function hold(directory: string, record: owner): held {
+	const entry: held = { record, count: 1, directory, identity: identify(directory), fd: undefined };
+	owners.add(entry);
 	onExit();
+	return entry;
+}
+
+/**
+ * Keeps a "beside" lock's folder open (Linux), so that if the database's folder is renamed, `/proc/self/fd` still says
+ * where the lock folder is now. Only a lock named after the database's own path moves with a rename, and only those are
+ * followed: the "temp" and folder kinds are named by a hash and stay where they are. A lock that is already followed (a
+ * shared one) is left as it is.
+ */
+function follow(entry: held | undefined, directory: string): void {
+	/* v8 ignore else -- the other platforms can't resolve a descriptor to a path; CI runs on Linux. */
+	if (entry !== undefined && entry.fd === undefined && process.platform === "linux") {
+		try {
+			entry.fd = openSync(directory, "r");
+			/* v8 ignore next 3 -- reachable when the process is out of file descriptors, which the suite can't provoke; the lock
+			   is still taken and only a rename of its folder then leaves the folder behind (taken over later as stale). */
+		} catch {
+			// Best effort.
+		}
+	}
+}
+
+/** Whether `entry`'s lock is the one in `directory`, the folder `identity` (undefined when unknown) names. */
+function matches(entry: held, directory: string, identity: string | undefined): boolean {
+	/* v8 ignore next -- no inode numbers (some Windows and network file systems): only the path says which lock it is. */
+	if (entry.identity === undefined) return entry.directory === directory;
+	// A path with no folder at all holds nobody's lock.
+	if (identity === undefined) return false;
+	const there = identify(entry.directory);
+	// Still where it was taken: only that path leads to it (another path to the same folder, such as a symlink, doesn't
+	// share it; the lock is then refused as held, not mistaken for stale).
+	if (there === entry.identity) return entry.directory === directory;
+	// Its folder has been renamed: the same folder under a new path is still this lock. The owner record has to agree too,
+	// so an inode number a file system handed out again (off Linux) isn't taken for it.
+	return entry.identity === identity && same(readOwner(directory), entry.record);
+}
+
+/**
+ * The lock this process already holds for `directory`, with one more reference taken; undefined when it holds none.
+ * Renaming the database's folder moves a "beside" lock with it, so a lock whose folder has moved is found again by
+ * the folder's device and inode. A held lock at this path that is a different folder is stale (its folder was
+ * renamed away and something else took its place) and doesn't count.
+ */
+function share(directory: string): held | undefined {
+	if (owners.size === 0) return undefined;
+	const identity = identify(directory);
+	for (const entry of owners) {
+		if (!matches(entry, directory, identity)) continue;
+		entry.directory = directory;
+		entry.count++;
+		return entry;
+	}
+	return undefined;
+}
+
+/** Where `entry`'s lock directory is now, or undefined when it can't be found holding this process's record. */
+function locate(entry: held): string | undefined {
+	if (same(readOwner(entry.directory), entry.record)) return entry.directory;
+	if (entry.fd === undefined) return undefined;
+	try {
+		const moved = readlinkSync(`/proc/self/fd/${entry.fd}`);
+		if (same(readOwner(moved), entry.record)) return moved;
+		/* v8 ignore next 3 -- /proc is missing (a Linux without it); the suite always has it. */
+	} catch {
+		// Nothing to find the folder by.
+	}
+	return undefined;
 }
 
 /** A fresh owner record for this process. */
 function self(): owner {
-	const record: owner = { pid: process.pid, hostname: host(), started: new Date().toISOString(), instance, since: since() };
+	const record: owner = {
+		pid: process.pid,
+		hostname: host(),
+		started: new Date().toISOString(),
+		id: randomBytes(8).toString("hex"),
+		instance,
+		since: since()
+	};
 	const own = ticks();
 	if (own !== undefined) record.ticks = own;
 	return record;
@@ -483,41 +601,79 @@ function settle(directory: string, record: owner, modes: modes = SHARED): "held"
 	}
 }
 
-/** Takes the owner lock for the database at `path` (beside it); undefined when another process kept it for `timeout` ms. */
-function acquire(path: string, timeout: number): string | undefined {
-	const directory = `${path}.lock`;
-	const existing = owners.get(directory);
-	if (existing) {
-		existing.count++;
-		return directory;
-	}
-	const record = self();
-	const deadline = Date.now() + timeout;
-	while (settle(directory, record) === "busy") {
-		const left = deadline - Date.now();
-		if (left <= 0) return undefined;
-		sleep(Math.min(POLL_MS, left));
-	}
-	hold(directory, record);
-	return directory;
+/** How many identity-lock folders one open looks at when it sweeps a lock root for dead owners. */
+const SWEEP_LIMIT = 8;
+
+/**
+ * The folder of the lock named after a file's identity (`key`: device and inode) under `parent`. The host name is part
+ * of the name: a lock folder shared between hosts is read by all of them, and device and inode numbers of different
+ * hosts' files can be equal.
+ */
+export function identityFolder(parent: string, key: string, hostName: string = host()): string {
+	return join(parent, `inode-${createHash("sha256").update(`inode:${hostName}:${key}`).digest("hex")}`);
 }
 
-/** Like `acquire()`, for any lock directory, waiting without blocking the thread. False on timeout. */
-async function enter(directory: string, timeout: number, modes: modes = SHARED): Promise<boolean> {
-	const existing = owners.get(directory);
-	if (existing) {
-		existing.count++;
-		return true;
+/** The name of an identity-lock folder; not the `.tmp` and `.dead` folders another process is building or removing. */
+const IDENTITY_NAME = /^inode-[0-9a-f]{64}$/;
+
+/**
+ * Takes over the lock folder `directory` when it exists, its owner record reads back, and the owner is a dead process on
+ * this host: the same stale takeover `claim()` does (through a `reap` lock inside it), but it never creates the folder.
+ * A folder that is missing, unreadable, held by a live owner or on another host is left alone.
+ */
+export function reclaim(directory: string, modes: modes = SHARED): void {
+	const found = readOwner(directory);
+	if (found === undefined || found.hostname !== host() || alive(found)) return;
+	if (claim(join(directory, "reap"), directory, self(), modes) !== "held") return;
+	// Only while it is still the owner we judged; otherwise somebody took it over first.
+	if (same(readOwner(directory), found)) remove(directory, directory);
+	else remove(join(directory, "reap"), directory);
+}
+
+/**
+ * Removes a few identity-lock folders under `parent` whose owner is a dead process on this host: a crashed process leaves
+ * its folder behind, and nothing else would reclaim it unless the same file were opened again. At most SWEEP_LIMIT
+ * folders are looked at per call, starting at a random one, so no open pays for a big folder. It is best effort and
+ * never throws: a folder that can't be read or taken over (permissions, a racing remover) is skipped.
+ */
+function sweep(parent: string, modes: modes): void {
+	let names: string[];
+	try {
+		names = readdirSync(parent).filter((name) => IDENTITY_NAME.test(name));
+	} catch {
+		return;
 	}
+	const start = Math.floor(Math.random() * names.length);
+	for (let at = 0; at < Math.min(SWEEP_LIMIT, names.length); at++) {
+		try {
+			reclaim(join(parent, names[(start + at) % names.length] as string), modes);
+		} catch {
+			// Skipped; the open goes on.
+		}
+	}
+}
+
+/** Takes the owner lock in `directory`; undefined when another process kept it for `timeout` ms. */
+function acquire(directory: string, timeout: number, modes: modes = SHARED): held | undefined {
+	const existing = share(directory);
+	if (existing) return existing;
 	const record = self();
 	const deadline = Date.now() + timeout;
 	while (settle(directory, record, modes) === "busy") {
 		const left = deadline - Date.now();
-		if (left <= 0) return false;
-		await delay(Math.min(POLL_MS, left));
+		if (left <= 0) return undefined;
+		sleep(Math.min(POLL_MS, left));
 	}
-	hold(directory, record);
-	return true;
+	return hold(directory, record);
+}
+
+/** Like `acquire()` for any lock directory, but without waiting: undefined while a live owner holds it. */
+function enterNow(directory: string, modes: modes = SHARED): held | undefined {
+	const existing = share(directory);
+	if (existing) return existing;
+	const record = self();
+	if (settle(directory, record, modes) === "busy") return undefined;
+	return hold(directory, record);
 }
 
 /** The resolved real path of a database file, or of its folder plus its name when the file doesn't exist yet. */
@@ -542,14 +698,15 @@ export function hashed(parent: string, path: string): string {
 const UNWRITABLE = new Set(["EACCES", "EPERM", "EROFS"]);
 
 /** Drops one reference to an owner lock; the directory goes when the last one does (or at once with `all`). */
-function release(directory: string, all = false): void {
-	const entry = owners.get(directory);
+function release(entry: held, all = false): void {
 	// Already released by the exit handler.
-	if (!entry) return;
+	if (!owners.has(entry)) return;
 	if (--entry.count > 0 && !all) return;
-	owners.delete(directory);
-	// Only remove the directory while it is still ours.
-	if (same(readOwner(directory), entry.record)) remove(directory, directory);
+	owners.delete(entry);
+	// Only remove the directory while it is still ours, wherever a rename has put it.
+	const directory = locate(entry);
+	if (directory !== undefined) remove(directory, directory);
+	if (entry.fd !== undefined) closeSync(entry.fd);
 }
 
 /** The error for a database whose lock another live process kept for the whole timeout. */
@@ -562,12 +719,41 @@ function busy(path: string, directory: string): error {
 	});
 }
 
-/** The lock-level table for `path`. */
-function table(path: string): Map<number, number> {
-	let found = levels.get(path);
+/**
+ * What identifies an open file for the lock levels: its device and inode, so every path to it (a rename, a symlink, a
+ * hard link) shares one table. A file system without inode numbers falls back to the path.
+ */
+function fileKey(fd: number, path: string): string {
+	const stats = fstatSync(fd, { bigint: true });
+	/* v8 ignore next -- no inode numbers (some Windows and network file systems); CI runs on Linux with real inodes. */
+	return stats.ino === 0n ? path : `${stats.dev}:${stats.ino}`;
+}
+
+/** Whether nothing exists at `path` (a path that can't be searched isn't known to be missing). */
+function missing(path: string): boolean {
+	try {
+		return statSync(path, { throwIfNoEntry: false }) === undefined;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether the preparation `entry` for `name` still describes what is at that path: the lock folder is still where it
+ * took it (a renamed database folder takes its `.lock` along) and the database file is still the one SQLite opened.
+ * When either has moved, the path belongs to a different database now, which needs its own lock.
+ */
+function stillHolds(name: string, entry: prepared): boolean {
+	if (entry.lock?.identity !== undefined && identify(entry.directory as string) !== entry.lock.identity) return false;
+	return entry.file === undefined || identify(name) === entry.file;
+}
+
+/** The lock-level table for the file `key`. */
+function table(key: string): Map<number, number> {
+	let found = levels.get(key);
 	if (!found) {
 		found = new Map();
-		levels.set(path, found);
+		levels.set(key, found);
 	}
 	return found;
 }
@@ -593,8 +779,32 @@ export class driver implements VfsDriver {
 	 */
 	async prepare(path: string, settings: preparation = {}): Promise<string> {
 		const name = resolve(path);
+		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
+		const deadline = Date.now() + timeout;
+		for (;;) {
+			try {
+				return this.#prepare(name, settings);
+			} catch (thrown) {
+				const left = deadline - Date.now();
+				// Another process holds the lock: look again until the wait runs out.
+				if (!(thrown instanceof error && thrown.number === SQLITE_BUSY) || left <= 0) throw thrown;
+				await delay(Math.min(POLL_MS, left));
+			}
+		}
+	}
+
+	/**
+	 * `prepare()` without waiting, for the synchronous open: takes the owner lock now, or fails with SQLITE_BUSY while
+	 * another live process holds it.
+	 */
+	prepareSync(path: string, settings: preparation = {}): string {
+		return this.#prepare(resolve(path), settings);
+	}
+
+	/** One attempt at taking the owner lock for `name`; throws SQLITE_BUSY while another live process holds it. */
+	#prepare(name: string, settings: preparation): string {
 		try {
-			return await this.#prepare(name, settings);
+			return this.#lock(name, settings);
 		} catch (thrown) {
 			if (thrown instanceof error) throw thrown;
 			// The lock folder couldn't be made at all (a missing parent folder, a file in the way).
@@ -602,22 +812,29 @@ export class driver implements VfsDriver {
 		}
 	}
 
-	async #prepare(name: string, settings: preparation): Promise<string> {
+	#lock(name: string, settings: preparation): string {
 		const existing = preparations.get(name);
-		if (existing) {
-			if (existing.directory !== undefined) await enter(existing.directory, 0);
+		if (existing && stillHolds(name, existing)) {
+			if (existing.lock !== undefined) existing.lock.count++;
+			if (existing.guard !== undefined) existing.guard.count++;
 			existing.count++;
+			claims.set(settings, existing);
 			return name;
 		}
-		const timeout = settings.wait ?? settings.timeout ?? this.#wait;
+		// Before any lock is taken, so a failure reading them can't leave a lock held by a failed preparation.
+		const created = missing(name);
+		const file = identify(name);
 		const requested = settings.lock ?? "beside";
 		let kind = requested;
 		let directory: string | undefined;
+		let lock: held | undefined;
 		if (requested !== "db") {
 			if (requested === "beside") {
 				directory = `${name}.lock`;
 				try {
-					if (!(await enter(directory, timeout))) throw busy(name, directory);
+					lock = enterNow(directory);
+					follow(lock, directory);
+					if (lock === undefined) throw busy(name, directory);
 				} catch (thrown) {
 					if (!UNWRITABLE.has((thrown as NodeJS.ErrnoException).code as string)) throw thrown;
 					kind = "temp";
@@ -631,25 +848,56 @@ export class driver implements VfsDriver {
 					mkdirSync(parent, { recursive: true });
 					directory = hashed(parent, name);
 				}
-				if (!(await enter(directory, timeout, kind === "temp" ? PRIVATE : SHARED))) throw busy(name, directory);
+				lock = enterNow(directory, kind === "temp" ? PRIVATE : SHARED);
+				if (lock === undefined) throw busy(name, directory);
 			}
 		}
-		preparations.set(name, { kind, directory, count: 1, created: statSync(name, { throwIfNoEntry: false }) === undefined });
+		// A "temp" or folder lock is named after the path, which a renamed folder changes; a second lock named after the file
+		// isn't. For a file that exists it is taken here, so waiting for it is the asynchronous wait and a refusal names the
+		// holder; a file SQLite is about to create gets it in open(), when it exists.
+		let guard: held | undefined;
+		if (directory !== undefined && kind !== "beside" && file !== undefined) {
+			const parent = dirname(directory);
+			const modes = kind === "temp" ? PRIVATE : SHARED;
+			const folder = identityFolder(parent, file);
+			guard = enterNow(folder, modes);
+			if (guard === undefined) {
+				// A directory means the path-named lock was taken above.
+				release(lock as held);
+				throw busy(name, folder);
+			}
+			sweep(parent, modes);
+		}
+		const made: prepared = {
+			kind,
+			directory,
+			lock,
+			count: 1,
+			created,
+			file,
+			guard
+		};
+		// A preparation that no longer fits the name (see stillHolds) stays with the claims that made it; the name is the new one's.
+		preparations.set(name, made);
+		claims.set(settings, made);
 		return name;
 	}
 
 	/** Drops what `prepare()` took for `name`. */
-	release(name: string, discard = false): void {
-		const entry = preparations.get(name);
+	release(name: string, discard = false, claim?: object): void {
+		const entry = (claim === undefined ? undefined : claims.get(claim)) ?? preparations.get(name);
 		if (!entry) return;
+		if (claim !== undefined) claims.delete(claim);
 		// Only the last claim on a file this library created may remove it, and only while still empty: a file the caller
 		// made is theirs to keep.
-		if (discard && entry.created && entry.count === 1) {
+		// A preparation another one has displaced from the name isn't for the file there now.
+		if (discard && entry.created && entry.count === 1 && (preparations.get(name) === entry || identify(name) === entry.file)) {
 			const stats = statSync(name, { throwIfNoEntry: false });
 			if (stats?.isFile() && stats.size === 0) unlinkSync(name);
 		}
-		if (entry.directory !== undefined) release(entry.directory);
-		if (--entry.count === 0) preparations.delete(name);
+		if (entry.lock !== undefined) release(entry.lock);
+		if (entry.guard !== undefined) release(entry.guard);
+		if (--entry.count === 0 && preparations.get(name) === entry) preparations.delete(name);
 	}
 
 	/** The lock kind in effect for a prepared `name` ("beside" for a file opened without `prepare()`). */
@@ -675,8 +923,15 @@ export class driver implements VfsDriver {
 		}
 		if (opened === undefined) return SQLITE_CANTOPEN;
 		const { fd, created } = opened;
-		const entry: handle = { fd, path, deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0, dirSync: false };
+		let entry: handle;
 		try {
+			entry = {
+				fd,
+				path,
+				key: fileKey(fd, path),
+				deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0,
+				dirSync: false
+			};
 			// A newly created journal's directory entry becomes durable with the journal's first sync — the one-time
 			// DIRSYNC of SQLite's unix VFS (os_unix.c). Until SQLite syncs, nothing makes a directory entry durable:
 			// at synchronous=OFF the pager never syncs, and the file may not survive a crash, exactly as upstream.
@@ -684,18 +939,36 @@ export class driver implements VfsDriver {
 				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
-				const lock = acquire(path, this.#wait);
+				const lock = acquire(`${path}.lock`, this.#wait);
 				if (lock === undefined) {
 					closeSync(fd);
 					return SQLITE_BUSY;
 				}
 				entry.lock = lock;
+				follow(lock, `${path}.lock`);
+			}
+			const prep = flags & SQLITE_OPEN_MAIN_DB ? preparations.get(path) : undefined;
+			if (prep !== undefined) {
+				// Remember which file this preparation is for.
+				if (prep.file === undefined) prep.file = identify(path);
+				// The lock named after the file's identity (see #lock) is already held when the file existed at prepare time and
+				// still is that file; a file created since, or replaced, gets it now.
+				if (prep.directory !== undefined && prep.kind !== "beside" && (prep.guard === undefined || prep.file !== entry.key)) {
+					const parent = dirname(prep.directory);
+					const modes = prep.kind === "temp" ? PRIVATE : SHARED;
+					entry.identity = acquire(identityFolder(parent, entry.key), this.#wait, modes);
+					if (entry.identity === undefined) {
+						closeSync(fd);
+						return SQLITE_BUSY;
+					}
+					sweep(parent, modes);
+				}
 			}
 		} catch (error) {
 			closeSync(fd);
 			throw error;
 		}
-		table(path).set(fileId, SQLITE_LOCK_NONE);
+		table(entry.key).set(fileId, SQLITE_LOCK_NONE);
 		this.#handles.set(fileId, entry);
 		return SQLITE_OK;
 	}
@@ -795,8 +1068,8 @@ export class driver implements VfsDriver {
 	}
 
 	lock(fileId: number, level: number): number {
-		const { path } = this.#handle(fileId);
-		const locks = table(path);
+		const { key } = this.#handle(fileId);
+		const locks = table(key);
 		let readers = false;
 		for (const [other, held] of locks) {
 			if (other === fileId) continue;
@@ -815,26 +1088,27 @@ export class driver implements VfsDriver {
 	}
 
 	unlock(fileId: number, level: number): number {
-		table(this.#handle(fileId).path).set(fileId, level);
+		table(this.#handle(fileId).key).set(fileId, level);
 		return SQLITE_OK;
 	}
 
 	checkReserved(fileId: number): boolean {
-		const { path } = this.#handle(fileId);
-		for (const [other, held] of table(path)) if (other !== fileId && held >= SQLITE_LOCK_RESERVED) return true;
+		const { key } = this.#handle(fileId);
+		for (const [other, held] of table(key)) if (other !== fileId && held >= SQLITE_LOCK_RESERVED) return true;
 		return false;
 	}
 
 	close(fileId: number): number {
 		const entry = this.#handle(fileId);
 		this.#handles.delete(fileId);
-		const locks = table(entry.path);
+		const locks = table(entry.key);
 		locks.delete(fileId);
-		if (locks.size === 0) levels.delete(entry.path);
+		if (locks.size === 0) levels.delete(entry.key);
 		closeSync(entry.fd);
 		// A delete-on-close file is scratch space: its directory entry never needs to survive a crash.
 		if (entry.deleteOnClose) rmSync(entry.path, { force: true });
 		if (entry.lock) release(entry.lock);
+		if (entry.identity) release(entry.identity);
 		return SQLITE_OK;
 	}
 

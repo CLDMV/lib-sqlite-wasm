@@ -11,6 +11,14 @@
 #	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
 #
 
+# `pull_request_target` note: GitHub's default Actions event policy blocks the
+# `pull_request_target` event in public repositories. An org Actions event
+# policy must allow this workflow's events (`pull_request_target`,
+# `issue_comment`, `issues`, `pull_request`) for this file — see
+# docs/migration/actions-event-policies.md. The bootstrap warns when no
+# active policy covers this repository.
+#
+
 # Individual repo: .github/workflows/cla.yml
 #
 # Per-CLA-version signing with per-repo override support. Each commit author
@@ -20,6 +28,14 @@
 #   - Already have a signature record at the active (scope, version) in the
 #     central ledger repo (default: CLDMV/.cla-signatures)
 #   - Reply on this PR with the exact required text
+#
+# Pull requests from forks: the `cla` job never runs for them (it holds the bot
+# secrets). The `cla-fork` job runs on `pull_request` instead, passes no secrets,
+# and only reads: it passes when every commit author is exempt or has posted the
+# required sentence on the PR, and fails with a summary naming who still has to.
+# The ledger is private, so a returning contributor posts the sentence again on
+# each fork PR; the `cla` job's issue_comment run still records it. The check is
+# not a required status, so a red fork check doesn't block merging.
 #
 # Default vs. override scope:
 #   - DEFAULT (this repo has NO root-level CLA.md): the bot uses the org-wide
@@ -45,6 +61,8 @@ name: 📜 CLA
 on:
     pull_request_target:
         types: [opened, synchronize, reopened, ready_for_review]
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
     issue_comment:
         types: [created]
 
@@ -53,6 +71,8 @@ permissions:
 
 jobs:
     cla:
+        # Same-repo pull requests (pull_request_target) and comments only.
+        if: github.event_name == 'issue_comment' || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository)
         permissions:
             contents: read
             pull-requests: write
@@ -66,3 +86,18 @@ jobs:
             BOT_APP_PRIVATE_KEY: ${{ secrets.CLDMV_BOT_APP_PRIVATE_KEY }}
             CLA_BOT_APP_CLIENT_ID: ${{ secrets.CLDMV_CLA_BOT_APP_CLIENT_ID }}
             CLA_BOT_APP_PRIVATE_KEY: ${{ secrets.CLDMV_CLA_BOT_APP_PRIVATE_KEY }}
+
+    cla-fork:
+        # Pull requests from forks (or from a deleted fork). No `secrets:` block,
+        # so nothing is passed to the call. The permissions match `cla` because a
+        # called workflow can't ask for more than its caller grants; on a fork
+        # pull request GitHub gives the token read access only.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        permissions:
+            contents: read
+            pull-requests: write
+            statuses: write
+            issues: write
+        uses: CLDMV/.github/.github/workflows/reusable-cla.yml@v4
+        with:
+            cla_version: "1.0"

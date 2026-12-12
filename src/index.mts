@@ -27,7 +27,7 @@
  */
 import { error } from "./api/error.mts";
 import { kinds } from "./api/kind.mts";
-import { open } from "./api/open.mts";
+import { open, openSync, ready } from "./api/open.mts";
 import { provide } from "./core/platform.mts";
 import { provideRandom } from "./core/random.mts";
 import { capabilities, randomFill } from "./node.mts";
@@ -40,6 +40,10 @@ provideRandom(randomFill);
 export interface sqlite {
 	/** Opens a database. */
 	readonly open: typeof open;
+	/** Loads the wasm runtime, the file storage driver and the process helper, so `openSync()` can run (Node only). */
+	readonly ready: typeof ready;
+	/** Opens a database synchronously in Node, after `await sqlite.ready()`; locks are never waited for. */
+	readonly openSync: typeof openSync;
 	/** The class of every error SQLite reports. */
 	readonly error: typeof error;
 	/** Alias of `error`. */
@@ -48,10 +52,10 @@ export interface sqlite {
 	readonly kinds: typeof kinds;
 }
 
-const sqlite: sqlite = Object.freeze({ open, error, err: error, kinds });
+const sqlite: sqlite = Object.freeze({ open, openSync, ready, error, err: error, kinds });
 
 export default sqlite;
-export { open, error, error as err, kinds };
+export { open, openSync, ready, error, error as err, kinds };
 export type { database, pragma, info, checkpoint, mode } from "./api/database.mts";
 export type { statement, row, result, column } from "./api/statement.mts";
 export type { options, storage, journal, sync } from "./api/open.mts";

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-25T13:30:13-08:00 (1795642213)
+ *	@Last modified time: 2026-12-09T17:30:03-08:00 (1796866203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -63,7 +63,10 @@ export interface DriverOptions {
  */
 export interface StorageDriver extends VfsDriver {
 	prepare?(path: string, options: DriverOptions): Promise<string>;
-	release?(name: string, discard?: boolean): unknown;
+	/** Like `prepare()`, without waiting: fails with SQLITE_BUSY at once while another process holds the file. */
+	prepareSync?(path: string, options: DriverOptions): string;
+	/** `claim` is the options object `prepare()` was given: it says which of several preparations of one name to give back. */
+	release?(name: string, discard?: boolean, claim?: object): unknown;
 	held?(name: string): string;
 }
 
@@ -84,6 +87,9 @@ export function sharedMemory(): MemoryDriver {
  * Driver loaders. Each driver module is imported on first use only, so Node never loads OPFS code. The node-fs driver
  * comes through the Node capabilities (core/platform.mts), so the browser entries' graph never reaches it.
  */
+/** Driver modules already loaded, by kind; what the synchronous open reads. */
+const loaded = new Map<StorageKind, DriverModule>();
+
 const loaders: Record<StorageKind, () => Promise<DriverModule>> = {
 	memory: async () => ({ create: sharedMemory }),
 	fs: () => node('storage "fs"').fs(),
@@ -97,6 +103,8 @@ const loaders: Record<StorageKind, () => Promise<DriverModule>> = {
 export function install(kind: StorageKind, loader: () => Promise<DriverModule>): () => Promise<DriverModule> {
 	const previous = loaders[kind];
 	loaders[kind] = loader;
+	// A replaced loader means the cached module is no longer the one to use.
+	loaded.delete(kind);
 	return previous;
 }
 
@@ -126,15 +134,48 @@ export function isStorage(value: unknown): value is StorageKind | "auto" {
 	return value === "auto" || (typeof value === "string" && Object.hasOwn(loaders, value));
 }
 
+/** Loads the driver module for `kind` (once; later calls get the cached module). */
+async function module(kind: StorageKind): Promise<DriverModule> {
+	const cached = loaded.get(kind);
+	if (cached) return cached;
+	const found = await loaders[kind]();
+	loaded.set(kind, found);
+	return found;
+}
+
 /** Loads the driver module for `kind` and creates a driver for one database file. */
 export async function load(kind: StorageKind, options: DriverOptions): Promise<StorageDriver> {
-	let module: DriverModule;
+	let found: DriverModule;
 	try {
-		module = await loaders[kind]();
+		found = await module(kind);
 	} catch (thrown) {
 		if (thrown instanceof error) throw thrown;
 		// A driver whose runtime is missing here (node:fs in a browser bundle) fails on import.
 		throw new error(`storage "${kind}" is not available here: ${(thrown as Error).message}`, SQLITE_CANTOPEN, undefined, { cause: thrown });
 	}
-	return module.create(options);
+	return found.create(options);
+}
+
+/** Loads the driver module for `kind` ahead of time, so `loadSync()` can create drivers for it. */
+export async function preload(kind: StorageKind): Promise<void> {
+	try {
+		await module(kind);
+	} catch (thrown) {
+		if (thrown instanceof error) throw thrown;
+		throw new error(`storage "${kind}" is not available here: ${(thrown as Error).message}`, SQLITE_CANTOPEN, undefined, { cause: thrown });
+	}
+}
+
+/**
+ * Creates a driver for one database file from a module `preload()` (or an earlier `load()`) already loaded. Throws when
+ * the module isn't loaded yet, or when its factory is asynchronous.
+ */
+export function loadSync(kind: StorageKind, options: DriverOptions): StorageDriver {
+	const found = loaded.get(kind);
+	if (!found) throw new error(`storage "${kind}" is not loaded yet: await sqlite.ready() first`, SQLITE_CANTOPEN);
+	const driver = found.create(options);
+	if (typeof (driver as { then?: unknown }).then === "function") {
+		throw new error(`storage "${kind}" opens asynchronously, so it can't be opened with openSync()`, SQLITE_CANTOPEN);
+	}
+	return driver as StorageDriver;
 }

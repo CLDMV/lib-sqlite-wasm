@@ -1,6 +1,6 @@
 {
 	"name": "@cldmv/sqlite-wasm",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "SQLite compiled to WebAssembly for Node.js and browsers, with file storage on disk and in OPFS",
 	"type": "module",
 	"license": "Apache-2.0",
@@ -116,7 +116,7 @@
 		}
 	},
 	"peerDependencies": {
-		"drizzle-orm": "^0.45.0"
+		"drizzle-orm": "^0.45.0 || ^1.0.0-rc.1"
 	},
 	"peerDependenciesMeta": {
 		"drizzle-orm": {
@@ -131,7 +131,7 @@
 		"prepack": "npm run types:build && npm run build",
 		"prepare": "node -e \"import('./.githooks/install.mjs').catch(()=>{})\"",
 		"types:build": "tsc -p .configs/tsconfig.json --noCheck && fix-headers --config .configs/fix-headers.json --input types",
-		"types:check": "tsc -p .configs/tsconfig.json --noEmit && tsc -p .configs/tsconfig.tests.json",
+		"types:check": "tsc -p .configs/tsconfig.json --noEmit && tsc -p .configs/tsconfig.tests.json && tsc -p .configs/tsconfig.drizzle-v1.json",
 		"pretest": "npm run build",
 		"test": "node tests/run-vitest.mjs && npm run test:cjs && npm run test:dist",
 		"test:cjs": "npm run build && node --test tests/cjs/entry.test.cjs tests/cjs/drizzle.test.cjs",
@@ -157,28 +157,30 @@
 		}
 	},
 	"devDependencies": {
-		"@cldmv/configs": "^1.6.0",
+		"@cldmv/configs": "^1.7.0",
 		"@cldmv/eslint-plugin-jsonv": "^2.0.1",
-		"@cldmv/fix-headers": "^2.6.3",
+		"@cldmv/fix-headers": "^2.6.4",
 		"@cldmv/jsonv": "^1.2.5",
 		"@cldmv/prettier-plugin-jsonv": "^1.2.5",
-		"@cldmv/vitest-runner": "^1.11.6",
+		"@cldmv/vitest-runner": "^2.0.2",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.1.1",
 		"@eslint/markdown": "^9.0.0",
 		"@types/node": "^26.6.10",
-		"@vitest/browser-playwright": "^5.1.1",
-		"@vitest/coverage-v8": "^5.1.1",
+		"@vitest/browser-playwright": "^5.1.2",
+		"@vitest/coverage-v8": "^5.1.2",
 		"drizzle-kit": "^0.31.11",
 		"drizzle-orm": "^0.45.4",
+		"drizzle-orm-v1": "npm:drizzle-orm@^1.0.0-rc.6",
 		"esbuild": "^0.28.2",
 		"eslint": "^10.15.0",
 		"globals": "^17.14.0",
 		"playwright": "^1.65.1",
 		"prettier": "^3.10.1",
+		"semver": "^7.8.6",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.74.0",
-		"vitest": "^5.1.1"
+		"vitest": "^5.1.2"
 	}
 }

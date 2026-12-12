@@ -17,18 +17,19 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.4.0 (December 2026)
+### Latest: v0.5.0 (December 2026)
 
-- **`db.proxy` on the synchronous database** — `sqlite.open()` now returns a database with Drizzle's `sqlite-proxy` callback, the same one the worker client has, so `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy` gives an asynchronous Drizzle database in Node. Use it when every statement has to go through your own gate, or when transactions span awaits (run whole transactions one at a time: it is one connection). `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` stays synchronous.
-- **`proxy` typed for Drizzle** — `drizzle(client.proxy)` no longer fails TypeScript with TS2769; the `proxy` type on both the database and the client now matches what Drizzle's callback expects.
-- [View full v0.4.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md)
+- **`sqlite.openSync()`** — opens a database without a promise in Node, for code that has to open one from inside a synchronous call. Await `sqlite.ready()` once at startup, then call `openSync()` anywhere. It takes the same options as `open()` and returns the same `database`, but it never waits: a database another live process has open fails at once with `SQLITE_BUSY`.
+- **drizzle-orm 1.0 support** — the `@cldmv/sqlite-wasm/drizzle` entry works with drizzle-orm 1.0 as well as 0.45, and the peer range is now `^0.45.0 || ^1.0.0-rc.1`, so `npm install` no longer fails for 1.0 users. On 1.0 the wrapper takes `relations` in place of `schema`.
+- **Owner lock fixes** — a fresh connection's `journal_mode` read no longer leaves a lock behind, the lock folder is released through the handle and shared by file identity, a database opened at a path a renamed one used to have gets a new lock, and temp and custom-folder databases are locked by file identity too, with a sweep of dead owners' folders.
+- [View full v0.5.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md)
 
 ### Recent Releases
 
+- **v0.4.0** (December 2026) — `db.proxy` on the synchronous database for `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy`, `proxy` typed for Drizzle, and `backup()` waits for the copy's files to be released ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md))
 - **v0.3.0** (December 2026) — file storage correct under failure (`VACUUM INTO`, attach and backup write real files, `SQLITE_FULL` on a full disk), much faster reads, opt-in `sqlite.kinds` ordering, `db.vacuum()`, the `wait` option and Node 18 support ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md))
 - **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 - **v0.2.2** (November 2026) — CI builds and tests on macOS, on Apple Silicon and Intel; no runtime code changes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.2.md))
-- **v0.2.1** (November 2026) — `dist/` is one minified file per source module instead of hashed chunks; same API ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.1.md))
 
 ## Contents
 
@@ -52,7 +53,7 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 npm install @cldmv/sqlite-wasm
 ```
 
-Drizzle support is optional. Install `drizzle-orm` (`^0.45.0`) next to it if you want it.
+Drizzle support is optional. Install `drizzle-orm` (`^0.45.0` or `^1.0.0-rc.1`) next to it if you want it.
 
 ### Entry points
 
@@ -97,6 +98,21 @@ const sqlite = require("@cldmv/sqlite-wasm");
 const db = await sqlite.open(":memory:");
 ```
 
+### Opening synchronously
+
+In Node, `sqlite.openSync(path, options?)` opens a database without a promise, for code that has to open one from inside a synchronous call (a migration pass, a registration hook). Await `sqlite.ready()` once first; it loads the wasm runtime, the file storage driver and the process helper that `openSync()` reads from.
+
+```js
+await sqlite.ready(); // once, at startup
+const db = sqlite.openSync("app.sqlite3"); // later, anywhere
+```
+
+`openSync()` takes the same options as `open()` and returns the same `database`, with the same owner lock, stale-lock takeover and hot-journal handling. It never waits, so a database another live process has open fails at once with `SQLITE_BUSY`. These throw:
+
+- calling it before `ready()` has finished (a first `open()` loads only part of what it needs, so it doesn't count);
+- a `storage` other than files: `":memory:"`, `"memory"` and `"opfs"` aren't allowed;
+- a `timeout` or `wait` above 0. `timeout` defaults to 0 here, not 5000.
+
 ### Browser
 
 A persistent database lives in OPFS and OPFS's synchronous handles only exist in dedicated workers, so the database runs in a worker and the page talks to it through an async client. The worker file is three lines:
@@ -133,11 +149,13 @@ import sqlite from "@cldmv/sqlite-wasm";
 // or: import { open, error, err } from "@cldmv/sqlite-wasm";
 ```
 
-| Member                              | Description                                                            |
-| ----------------------------------- | ---------------------------------------------------------------------- |
-| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                         |
-| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                               |
-| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering). |
+| Member                              | Description                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `sqlite.open(path, options?)`       | Opens a database and resolves to a `database`.                                            |
+| `sqlite.ready()`                    | Node only. Resolves once `openSync()` has what it needs loaded.                           |
+| `sqlite.openSync(path, options?)`   | Node only. Opens a database at once; see [Opening synchronously](#opening-synchronously). |
+| `sqlite.error` (alias `sqlite.err`) | The class of every error SQLite reports.                                                  |
+| `sqlite.kinds.rank(value)`          | The rank of one value for [kind-aware ordering](#kind-aware-ordering).                    |
 
 #### Open options
 
@@ -364,6 +382,10 @@ try {
 
 Argument mistakes are plain `TypeError`s and `RangeError`s. `sqlite.error` is one class across every entry, so an error thrown through `@cldmv/sqlite-wasm/worker` (where it is also `client.error`) or the Drizzle driver is an `instanceof sqlite.error` too.
 
+### ALTER TABLE and a column named `rowid`
+
+SQLite 3.54 refuses `ALTER TABLE t ADD COLUMN rowid INTEGER` (and the same for `oid` and `_rowid_`) with `cannot add rowid alias: rowid`, and likewise refuses to drop a column of that name or rename one to or from it, on any table that has a hidden rowid. Earlier SQLite versions accepted the statement, so code written against `node:sqlite` 3.53 or older can fail here. The check is SQLite's own, not something this package adds. To get a column named `rowid` that shadows the hidden one, declare it in `CREATE TABLE` (`create table t(a, rowid integer)`); `_rowid_` still reaches the hidden rowid. A `WITHOUT ROWID` table has no hidden rowid and is not affected.
+
 ### Aliases
 
 | Name                                               | Alias        |
@@ -423,7 +445,7 @@ Node has no `fcntl` locks, so opening a database takes an owner lock that lives 
 | a folder path        | `<folder>/<sha256 of the real path>/`                                   | Yes, for every process that uses the same folder.                                                                                                                                                                                    |
 | `"db"`               | A row in a `_cldmv_lock` table inside the database (pid, host, started) | Detects, does not prevent. Opening refuses with `SQLITE_BUSY` if the row names a live process on this host, but two processes opening in the same instant can both get through. A read-only open only checks and never writes.       |
 
-`"beside"` falls back to `"temp"` when the lock folder cannot be created (a read-only database in a folder you cannot write), so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock. `db.info.lock` reports what is in effect.
+`"beside"` falls back to `"temp"` when the lock folder cannot be created (a read-only database in a folder you cannot write), so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock, and `"temp"` and folder locks also take a lock named after the file's inode, so a database whose folder is renamed while it is open stays protected. Renaming a folder under an open database is covered in [DESIGN.md](docs/DESIGN.md#renaming-a-folder-under-an-open-database); on Linux the `"beside"` lock folder is removed where it moved to on close, elsewhere it is left and taken over as stale by the next open. `db.info.lock` reports what is in effect.
 
 The lock is a directory rather than a file for four reasons: it appears by renaming a prepared directory into place, which is atomic on every filesystem, including NFS where exclusive file creation (`O_CREAT | O_EXCL`) has known caveats; a directory is inert — nothing clobbers it the way a stray save or shell redirect clobbers a file; the holder's identity inside (`owner.json`: pid, hostname, started) makes a crashed holder recoverable instead of a permanent lockout and makes the lock readable by a human; and a nested `reap` directory serializes stale takeovers, so two takers cannot both remove the same lock. The lock costs about 0.12 ms per open+close cycle (`scripts/bench/open-close.mjs` measures it) — the price of the one-writer-per-file arbitration Node otherwise has no way to express.
 
@@ -525,7 +547,7 @@ A worker that ends before the database is open fails the `connect()` with `SQLIT
 
 ## Drizzle
 
-`@cldmv/sqlite-wasm/drizzle` wraps a database for [Drizzle ORM](https://orm.drizzle.team). It needs `drizzle-orm` `^0.45.0` as a peer.
+`@cldmv/sqlite-wasm/drizzle` wraps a database for [Drizzle ORM](https://orm.drizzle.team). It needs `drizzle-orm` as a peer: `^0.45.0`, or `^1.0.0-rc.1` for drizzle-orm 1.0 (its release candidates included). The wrapper picks the line at runtime from the installed `drizzle-orm`, and its types resolve against the installed line too. The examples below use 0.45's `schema` option; see [drizzle-orm 1.0](#drizzle-orm-10) for what changes.
 
 ### Synchronous (Node, or inside a worker)
 
@@ -546,7 +568,7 @@ This goes through Drizzle's own better-sqlite3 session, so the query API is the 
 
 ### Asynchronous sessions with `db.proxy`
 
-Both a synchronous database and a worker client have `db.proxy(sql, params, method)`, Drizzle's `sqlite-proxy` callback. It resolves `{ rows }`: positional arrays for `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. SQLite failures reject with `sqlite.error`; binding and usage errors reject with `TypeError` or `RangeError`, as on the client. To get an asynchronous Drizzle database in Node, hand it to Drizzle's own `sqlite-proxy` driver:
+Both a synchronous database and a worker client have `db.proxy(sql, params, method)`, the callback of drizzle-orm 0.45's `sqlite-proxy` driver. drizzle-orm 1.0's `sqlite-proxy` takes separate `get`, `all` and `run` executors instead of one callback, so on 1.0 use `drizzle(database)` or `drizzle(client)` from `@cldmv/sqlite-wasm/drizzle`. It resolves `{ rows }`: positional arrays for `all` and `values`, one positional row (or `null`) for `get`, and `[]` for `run`. SQLite failures reject with `sqlite.error`; binding and usage errors reject with `TypeError` or `RangeError`, as on the client. To get an asynchronous Drizzle database in Node, hand it to Drizzle's own `sqlite-proxy` driver:
 
 ```js
 import sqlite from "@cldmv/sqlite-wasm";
@@ -581,7 +603,25 @@ await db.batch([db.insert(schema.note).values({ body: "a" }), db.insert(schema.n
 
 A worker client goes through Drizzle's `sqlite-proxy` session. Transactions run through the client's own transaction queue, so concurrent ones do not interleave their `BEGIN` and `COMMIT`, and `db.batch()` runs its queries in one transaction in the worker.
 
-`drizzle(db, config?)` takes `schema` (enables `db.query.*`), `logger` (`true` or a Drizzle logger) and `casing` (`"snake_case"` or `"camelCase"`). Drizzle's `cache` option is not supported. The original database or client is on `db.$client`.
+`drizzle(db, config?)` takes `schema` (enables `db.query.*`), `logger` (`true` or a Drizzle logger) and `casing` (`"snake_case"` or `"camelCase"`) on drizzle-orm 0.45, and `relations` and `logger` on 1.0. Drizzle's `cache` option is not supported. The original database or client is on `db.$client`.
+
+### drizzle-orm 1.0
+
+drizzle-orm 1.0 replaced `schema` with `relations` from `defineRelations()` and dropped `casing` (it is set on the tables now). Passing either to the wrapper on 1.0 throws a `TypeError` rather than being ignored:
+
+```js
+import sqlite from "@cldmv/sqlite-wasm";
+import { drizzle } from "@cldmv/sqlite-wasm/drizzle";
+import { defineRelations } from "drizzle-orm";
+import * as schema from "./schema.js";
+
+const relations = defineRelations(schema, (r) => ({ note: { author: r.one.user({ from: r.note.authorId, to: r.user.id }) } }));
+const db = drizzle(await sqlite.open("app.sqlite3"), { relations });
+
+await db.query.note.findMany({ with: { author: true } });
+```
+
+Everything else works as on 0.45: the synchronous better-sqlite3 session, the worker client with its queued transactions and `db.batch()`, `migrate()` and `bytes()`. On 1.0, `run()` through a worker client resolves `{ changes, lastInsertRowid }`, as it does on the synchronous database.
 
 ### Migrations
 
@@ -597,6 +637,8 @@ await migrate(db, { journal, migrations: { m0000 } }); // worker client
 ```
 
 Migrations are keyed `m0000`, `m0001`, and so on, matching the journal's `idx`. They run in one transaction.
+
+drizzle-kit 1.0 writes one folder per migration and no journal. Pass those as `{ migrations }` with no `journal`, keyed by folder name (`20250101120000_init`); they apply in key order, and the timestamp at the start of each key is the migration's time. Both shapes work on both drizzle-orm lines.
 
 ### Binary columns: `bytes()`
 
