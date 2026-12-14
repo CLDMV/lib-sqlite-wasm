@@ -28,6 +28,13 @@ export type method = "run" | "all" | "values" | "get";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type proxy = (sql: string, params: any[], method: method) => Promise<{ rows: any[] }>;
 
+/** The synchronous form of {@link proxy}: the same `{ rows }`, returned directly, and a failing statement throws from the call. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type sync = (sql: string, params: any[], method: method) => { rows: any[] };
+
+/** `db.proxy` on the synchronous database: the asynchronous callback, with {@link sync} on it. */
+export type syncproxy = proxy & { sync: sync };
+
 /** How a statement runs for `method`: `run` executes it, anything else reads positional rows (`first` for just one). */
 export function plan(method: method): { shape: "run" | "raw"; first: boolean } {
 	return { shape: method === "run" ? "run" : "raw", first: method === "get" };
