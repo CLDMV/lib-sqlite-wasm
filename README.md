@@ -587,7 +587,10 @@ A database is one connection, and Drizzle's `transaction()` over `sqlite-proxy` 
 A synchronous database also has `db.proxy.sync(sql, params, method)`, which is the same call without the promise. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, before it returns. That is what a caller needs to run `BEGIN`, its statements and `COMMIT` as one synchronous block: a statement that fails throws before the next one runs, inside the open transaction, so a `catch` can roll it back. A worker client has no `sync`; it is only on the synchronous database.
 
 ```js
-const db = await sqlite.open("app.sqlite3");
+import sqlite from "@cldmv/sqlite-wasm";
+
+const db = await sqlite.open(":memory:");
+db.execute("create table note (id integer primary key, body text)");
 
 db.proxy.sync("begin", [], "run");
 try {

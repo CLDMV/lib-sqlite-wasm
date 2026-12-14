@@ -21,7 +21,7 @@ import { type Connection, execute, failure, handle, inTransaction, prepareOne, q
 import { error } from "./error.mts";
 import { type fn, functions } from "./functions.mts";
 import { claim, connect, LOCK_TABLE, settings, targetStorage, type storage } from "./open.mts";
-import { plan, rowsOf, type proxy, type sync, type syncproxy } from "./proxy.mts";
+import { plan, rowsOf, type dualproxy, type proxy, type syncproxy } from "./proxy.mts";
 import { statement } from "./statement.mts";
 import { transaction } from "./transaction.mts";
 import type { value } from "./values.mts";
@@ -161,7 +161,7 @@ export class database {
 	 * `db.proxy.sync(sql, params, method)` is the same call made synchronously: it returns `{ rows }` directly, shaped exactly as `db.proxy` shapes them, and a failing statement throws from the call itself.
 	 * The worker client has no `sync`.
 	 */
-	readonly proxy: syncproxy;
+	readonly proxy: dualproxy;
 
 	/** @internal Use `sqlite.open()`. */
 	constructor(connection: Connection) {
@@ -176,7 +176,7 @@ export class database {
 				query(connection, argument === undefined ? `PRAGMA ${pragmaName(name)}` : `PRAGMA ${pragmaName(name)}(${literal(argument)})`)
 		});
 		this.fn = functions(connection);
-		const sync: sync = (sql, params, method) => {
+		const sync: syncproxy = (sql, params, method) => {
 			const { shape, first } = plan(method);
 			const compiled = this.prepare(sql);
 			try {
@@ -187,7 +187,12 @@ export class database {
 			}
 		};
 		const asynchronous: proxy = async (sql, params, method) => sync(sql, params, method);
-		this.proxy = Object.assign(asynchronous, { sync });
+		this.proxy = Object.defineProperty(asynchronous, "sync", {
+			value: sync,
+			writable: false,
+			configurable: false,
+			enumerable: true
+		}) as dualproxy;
 		this.info = Object.freeze({
 			path: connection.path,
 			storage: connection.storage,

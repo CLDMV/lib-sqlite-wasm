@@ -57,6 +57,37 @@ describe("database.proxy.sync", () => {
 		expect(sync).toEqual(await twin.proxy(text, params, method));
 	});
 
+	it.each(["all", "get", "values", "run"])("%s shapes BLOB, bigint and NUL-in-TEXT as await db.proxy does", async (method) => {
+		const db = await seeded();
+		const twin = await seeded();
+		for (const side of [db, twin]) side.execute("create table v (b blob, n integer, s text)");
+		const params = [new Uint8Array([0, 1, 255]), 9007199254740993n, "a\0b"];
+		const write = db.proxy.sync("insert into v values (?, ?, ?)", params, "run");
+		expect(write).toEqual(await twin.proxy("insert into v values (?, ?, ?)", params, "run"));
+		const text = method === "run" ? "update v set n = n where s = ?" : "select b, n, s from v where s = ?";
+		const args = ["a\0b"];
+		const sync = db.proxy.sync(text, args, method);
+		const asynchronous = await twin.proxy(text, args, method);
+		expect(sync).toEqual(asynchronous);
+		if (method === "all") {
+			expect(sync.rows[0][1]).toBe(asynchronous.rows[0][1]);
+			expect(typeof sync.rows[0][1]).toBe(typeof asynchronous.rows[0][1]);
+			expect(sync.rows[0][2]).toBe("a\0b");
+			expect(sync.rows[0][0]).toBeInstanceOf(Uint8Array);
+		}
+	});
+
+	it("has a sync that cannot be replaced", async () => {
+		const db = await seeded();
+		const original = db.proxy.sync;
+		expect(() => {
+			db.proxy.sync = () => ({ rows: ["replaced"] });
+		}).toThrow(TypeError);
+		expect(() => Object.defineProperty(db.proxy, "sync", { value: () => null })).toThrow(TypeError);
+		expect(db.proxy.sync).toBe(original);
+		expect(Object.getOwnPropertyDescriptor(db.proxy, "sync")).toMatchObject({ writable: false, configurable: false });
+	});
+
 	it("keeps both columns of a join with two same-named columns", async () => {
 		const db = await seeded();
 		expect(db.proxy.sync("select t.a, u.a from t join u on t.a = u.a order by t.a", [], "all")).toEqual({
@@ -71,13 +102,6 @@ describe("database.proxy.sync", () => {
 		const db = await seeded();
 		expect(() => db.proxy.sync("select * from missing", [], "all")).toThrow(/no such table: missing/);
 		expect(() => db.proxy.sync("selec 1", [], "get")).toThrow();
-		let result;
-		try {
-			result = db.proxy.sync("select * from missing", [], "all");
-		} catch {
-			result = "threw";
-		}
-		expect(result).toBe("threw");
 	});
 
 	it("throws before the next statement runs inside an open transaction, and ROLLBACK leaves no rows", async () => {
