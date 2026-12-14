@@ -584,6 +584,27 @@ This runs without the batch and transaction wiring of the wrapper below; `drizzl
 
 A database is one connection, and Drizzle's `transaction()` over `sqlite-proxy` sends `BEGIN`, the statements and `COMMIT` as separate awaited calls. Any other query on the same `db` that runs in between lands inside that transaction, and a second concurrent `transaction()` fails with "cannot start a transaction within a transaction". Run whole transactions one at a time. `orm.batch()` is not available through `drizzle(db.proxy)`; use `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` for a synchronous session with transactions that cannot interleave.
 
+A synchronous database also has `db.proxy.sync(sql, params, method)`, which is the same call without the promise. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, before it returns. That is what a caller needs to run `BEGIN`, its statements and `COMMIT` as one synchronous block: a statement that fails throws before the next one runs, inside the open transaction, so a `catch` can roll it back. A worker client has no `sync`; it is only on the synchronous database.
+
+```js
+import sqlite from "@cldmv/sqlite-wasm";
+
+const db = await sqlite.open(":memory:");
+db.execute("create table note (id integer primary key, body text)");
+
+db.proxy.sync("begin", [], "run");
+try {
+	db.proxy.sync("insert into note (id, body) values (?, ?)", [1, "hello"], "run");
+	db.proxy.sync("insert into note (id, body) values (?, ?)", [1, "again"], "run"); // throws: UNIQUE constraint failed
+	db.proxy.sync("commit", [], "run");
+} catch (error) {
+	db.proxy.sync("rollback", [], "run");
+	throw error;
+}
+
+const { rows } = db.proxy.sync("select id, body from note", [], "all");
+```
+
 ### Asynchronous (browser main thread)
 
 ```js
