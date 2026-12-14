@@ -17,19 +17,17 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.5.0 (December 2026)
+### Latest: v0.6.0 (December 2026)
 
-- **`sqlite.openSync()`** — opens a database without a promise in Node, for code that has to open one from inside a synchronous call. Await `sqlite.ready()` once at startup, then call `openSync()` anywhere. It takes the same options as `open()` and returns the same `database`, but it never waits: a database another live process has open fails at once with `SQLITE_BUSY`.
-- **drizzle-orm 1.0 support** — the `@cldmv/sqlite-wasm/drizzle` entry works with drizzle-orm 1.0 as well as 0.45, and the peer range is now `^0.45.0 || ^1.0.0-rc.1`, so `npm install` no longer fails for 1.0 users. On 1.0 the wrapper takes `relations` in place of `schema`.
-- **Owner lock fixes** — a fresh connection's `journal_mode` read no longer leaves a lock behind, the lock folder is released through the handle and shared by file identity, a database opened at a path a renamed one used to have gets a new lock, and temp and custom-folder databases are locked by file identity too, with a sweep of dead owners' folders.
-- [View full v0.5.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md)
+- **`db.proxy.sync`** — the synchronous form of `db.proxy` on the synchronous database. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, so `BEGIN`, its statements and `COMMIT` can run as one synchronous block with a rollback in the `catch`. It is read-only, and a worker client has none.
+- [View full v0.6.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.0.md)
 
 ### Recent Releases
 
+- **v0.5.0** (December 2026) — `sqlite.openSync()` and `sqlite.ready()`, drizzle-orm 1.0 support in the `./drizzle` entry, and owner lock fixes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md))
 - **v0.4.0** (December 2026) — `db.proxy` on the synchronous database for `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy`, `proxy` typed for Drizzle, and `backup()` waits for the copy's files to be released ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md))
 - **v0.3.0** (December 2026) — file storage correct under failure (`VACUUM INTO`, attach and backup write real files, `SQLITE_FULL` on a full disk), much faster reads, opt-in `sqlite.kinds` ordering, `db.vacuum()`, the `wait` option and Node 18 support ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md))
 - **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
-- **v0.2.2** (November 2026) — CI builds and tests on macOS, on Apple Silicon and Intel; no runtime code changes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.2.md))
 
 ## Contents
 
@@ -583,6 +581,27 @@ await db.select().from(schema.note);
 This runs without the batch and transaction wiring of the wrapper below; `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` stays synchronous.
 
 A database is one connection, and Drizzle's `transaction()` over `sqlite-proxy` sends `BEGIN`, the statements and `COMMIT` as separate awaited calls. Any other query on the same `db` that runs in between lands inside that transaction, and a second concurrent `transaction()` fails with "cannot start a transaction within a transaction". Run whole transactions one at a time. `orm.batch()` is not available through `drizzle(db.proxy)`; use `drizzle(database)` from `@cldmv/sqlite-wasm/drizzle` for a synchronous session with transactions that cannot interleave.
+
+A synchronous database also has `db.proxy.sync(sql, params, method)`, which is the same call without the promise. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, before it returns. That is what a caller needs to run `BEGIN`, its statements and `COMMIT` as one synchronous block: a statement that fails throws before the next one runs, inside the open transaction, so a `catch` can roll it back. A worker client has no `sync`; it is only on the synchronous database.
+
+```js
+import sqlite from "@cldmv/sqlite-wasm";
+
+const db = await sqlite.open(":memory:");
+db.execute("create table note (id integer primary key, body text)");
+
+db.proxy.sync("begin", [], "run");
+try {
+	db.proxy.sync("insert into note (id, body) values (?, ?)", [1, "hello"], "run");
+	db.proxy.sync("insert into note (id, body) values (?, ?)", [1, "again"], "run"); // throws: UNIQUE constraint failed
+	db.proxy.sync("commit", [], "run");
+} catch (error) {
+	db.proxy.sync("rollback", [], "run");
+	throw error;
+}
+
+const { rows } = db.proxy.sync("select id, body from note", [], "all");
+```
 
 ### Asynchronous (browser main thread)
 
