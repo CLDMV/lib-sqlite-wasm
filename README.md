@@ -17,17 +17,17 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.6.0 (December 2026)
+### Latest: v0.6.1 (December 2026)
 
-- **`db.proxy.sync`** — the synchronous form of `db.proxy` on the synchronous database. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, so `BEGIN`, its statements and `COMMIT` can run as one synchronous block with a rollback in the `catch`. It is read-only, and a worker client has none.
-- [View full v0.6.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.0.md)
+- **Dev tooling only** — `@cldmv/fix-headers` 2.8.0, `@cldmv/configs` 1.8.0 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105)). The pre-commit hook also installs from a git worktree. No runtime code changed.
+- [View full v0.6.1 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.1.md)
 
 ### Recent Releases
 
+- **v0.6.0** (December 2026) — `db.proxy.sync`, the synchronous form of `db.proxy` on the synchronous database ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.0.md))
 - **v0.5.0** (December 2026) — `sqlite.openSync()` and `sqlite.ready()`, drizzle-orm 1.0 support in the `./drizzle` entry, and owner lock fixes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md))
 - **v0.4.0** (December 2026) — `db.proxy` on the synchronous database for `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy`, `proxy` typed for Drizzle, and `backup()` waits for the copy's files to be released ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md))
 - **v0.3.0** (December 2026) — file storage correct under failure (`VACUUM INTO`, attach and backup write real files, `SQLITE_FULL` on a full disk), much faster reads, opt-in `sqlite.kinds` ordering, `db.vacuum()`, the `wait` option and Node 18 support ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md))
-- **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 
 ## Contents
 
