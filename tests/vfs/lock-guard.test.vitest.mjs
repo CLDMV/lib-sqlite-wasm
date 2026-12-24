@@ -109,6 +109,13 @@ it("tries again when the refused rename finds nothing there any more", async () 
 	driver.release(path);
 });
 
+it("gives up when the rename stays refused with nothing there", () => {
+	vi.mocked(renameSync).mockImplementation(() => {
+		throw refusal("EPERM");
+	});
+	expect(() => create({ timeout: 0 }).prepareSync(path)).toThrow(/EPERM/);
+});
+
 describe.skipIf(!ordinary)("a folder that can't be written (not as root: skipped when run as root)", () => {
 	const closed = () => chmodSync(folder, 0o555);
 
