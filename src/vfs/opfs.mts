@@ -157,6 +157,19 @@ function ambient(): { storage?: { getDirectory(): Promise<directory> }; locks?: 
 }
 
 /**
+ * The origin's OPFS root, or undefined where there is no `getDirectory`. A browser may also have it and refuse the call,
+ * as some do in private windows; the error's name and text go into the message, since `cause` stays in the worker.
+ */
+async function originroot(): Promise<directory | undefined> {
+	try {
+		return await ambient()?.storage?.getDirectory?.();
+	} catch (cause) {
+		const refused = `OPFS is not available here: the browser refused it (${cause})`;
+		throw failure(`${refused}. Private windows often don't offer it; storage: "memory" works without it.`, SQLITE_CANTOPEN, cause);
+	}
+}
+
+/**
  * Creates an OPFS driver. One driver can serve any number of databases; each database is opened by one connection.
  * `sqlite.open()` calls it with its own options ({ path, readonly, create, timeout, lock }); everything this driver
  * doesn't know is ignored, and `root` / `locks` fall back to the browser's own.
@@ -176,7 +189,7 @@ export function create(options: options = {}): driver {
 	const opened = new Map<number, entry>();
 
 	const directoryroot = (): Promise<directory> => {
-		root ??= Promise.resolve(options.root ?? (ambient()?.storage?.getDirectory() as Promise<directory>)).then((found) => {
+		root ??= Promise.resolve(options.root ?? originroot()).then((found) => {
 			if (!found) throw failure("OPFS is not available here (no navigator.storage.getDirectory)", SQLITE_CANTOPEN);
 			return found;
 		});

@@ -715,7 +715,7 @@ All connections in a process share one module instance, which is what lets `ATTA
 
 - Node.js `>=18.0.0` at runtime (`engines`), which covers [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android. That is the floor for `import`: the CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`, so on Node 18 load the package with `import()`. Node 18 has no global `crypto`, so the Node entry takes its random bytes from `node:crypto`. WebAssembly has to be available: it is on Android's nodejs-mobile, but not on iOS, where the JIT-less V8 has none. `npm run test:node18` loads the built `dist/` on Node 18 (see Development).
 - Working on this repository needs Node.js `>=22.22.0` (`devEngines`).
-- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`.
+- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`. A browser may have OPFS and refuse it, as some do in private windows: opening then fails with `SQLITE_CANTOPEN` and a message that says the browser refused it, with the browser's error in it; `storage: "memory"` works without OPFS.
 
 ## Development
 
