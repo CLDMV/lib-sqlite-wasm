@@ -69,6 +69,8 @@ const WAL = BASE | SQLITE_OPEN_WAL;
 const SUPER_JOURNAL = BASE | SQLITE_OPEN_SUPER_JOURNAL;
 const OK = 0;
 const BUSY = 5;
+/** The whole file is about permission bits, links and user ids, which Windows doesn't have in this form: it skips there. */
+const windows = process.platform === "win32";
 const CANTOPEN = 14;
 
 let nextId = 5_000_000;
@@ -108,7 +110,7 @@ function database(mode, name = `a${mode}.db`) {
 
 const bitsOf = (path) => statSync(path).mode & 0o777;
 
-describe("the files beside a database follow its mode", () => {
+describe.skipIf(windows)("the files beside a database follow its mode", () => {
 	// A new file gets 0644 when the database is readable by its group and by everyone, otherwise 0600, less the umask.
 	const target = (mode) => ((parseInt(mode, 8) & 0o044) === 0o044 ? 0o644 : 0o600);
 	const MODES = ["600", "640", "660", "644", "664", "666"];
@@ -279,7 +281,7 @@ describe("the files beside a database follow its mode", () => {
 	});
 });
 
-describe("a journal, WAL or super-journal is never opened through a link", () => {
+describe.skipIf(windows)("a journal, WAL or super-journal is never opened through a link", () => {
 	for (const [suffix, flags] of [
 		["-journal", JOURNAL],
 		["-wal", WAL],
@@ -326,7 +328,7 @@ describe("a journal, WAL or super-journal is never opened through a link", () =>
 	});
 });
 
-describe("an owner lock that can't be judged counts as in use", () => {
+describe.skipIf(windows)("an owner lock that can't be judged counts as in use", () => {
 	const ordinary = process.geteuid?.() !== 0;
 	/** A lock folder beside `path` left by a dead process. */
 	const leftover = (path) => plantLock(`${path}.lock`);
