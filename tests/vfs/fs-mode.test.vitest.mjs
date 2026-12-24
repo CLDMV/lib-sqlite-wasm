@@ -24,6 +24,7 @@ import {
 	chmodSync,
 	chownSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
@@ -309,15 +310,30 @@ describe.skipIf(windows)("a journal, WAL or super-journal is never opened throug
 
 	it("reaches the user of sqlite.open() as SQLITE_CANTOPEN with the ELOOP as its cause", async () => {
 		const path = join(folder, "a.db");
-		(await sqlite.open(path, { journal: "delete" })).close();
+		// A real hot journal, copied while a transaction too big for the cache has spilled into the database. SQLite only
+		// looks for one beside a database that has pages: next to an empty one it removes what is there.
+		const writer = await sqlite.open(path, { journal: "delete" });
+		writer.execute("create table t(a)");
+		writer.execute(
+			"with recursive n(i) as (values(1) union all select i + 1 from n where i < 200) insert into t select randomblob(1000) from n"
+		);
+		writer.execute("pragma cache_size = 1; begin; update t set a = randomblob(1000)");
+		const hot = readFileSync(`${path}-journal`);
+		writer.execute("rollback");
+		writer.close();
+		expect(hot.subarray(0, 8).toString("hex")).toBe("d9d505f920a163d7");
+		const before = readFileSync(path);
 		const target = join(folder, "elsewhere");
-		writeFileSync(target, "hot journal");
+		writeFileSync(target, hot);
 		symlinkSync(target, `${path}-journal`);
 		await expect(sqlite.open(path, { journal: "delete" })).rejects.toMatchObject({
-			errcode: CANTOPEN,
+			number: CANTOPEN,
+			code: "SQLITE_CANTOPEN",
 			cause: expect.objectContaining({ code: "ELOOP", message: expect.stringContaining(`${path}-journal`) })
 		});
-		expect(readFileSync(target, "utf8")).toBe("hot journal");
+		expect(lstatSync(`${path}-journal`).isSymbolicLink()).toBe(true);
+		expect(readFileSync(target).equals(hot)).toBe(true);
+		expect(readFileSync(path).equals(before)).toBe(true);
 	});
 
 	it("still opens a database that is a link (same as 0.6.0)", () => {
@@ -339,7 +355,7 @@ describe.skipIf(windows)("an owner lock that can't be judged counts as in use", 
 		leftover(path);
 		chmodSync(join(lock, "owner.json"), 0);
 		expect(() => create().prepareSync(path)).toThrow(
-			expect.objectContaining({ errcode: BUSY, message: expect.stringMatching(/locked by another process/) })
+			expect.objectContaining({ number: BUSY, code: "SQLITE_BUSY", message: expect.stringMatching(/locked by another process/) })
 		);
 		chmodSync(join(lock, "owner.json"), 0o644);
 		expect(readdirSync(lock)).toEqual(["owner.json"]);
@@ -353,7 +369,7 @@ describe.skipIf(windows)("an owner lock that can't be judged counts as in use", 
 			leftover(path);
 			chmodSync(lock, 0);
 			try {
-				expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ errcode: BUSY }));
+				expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ number: BUSY, code: "SQLITE_BUSY" }));
 				expect(create().open(path, nextId++, MAIN_DB)).toBe(BUSY);
 			} finally {
 				chmodSync(lock, 0o755);
@@ -370,7 +386,7 @@ describe.skipIf(windows)("an owner lock that can't be judged counts as in use", 
 			leftover(path);
 			chmodSync(lock, 0o555);
 			try {
-				expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ errcode: BUSY }));
+				expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ number: BUSY, code: "SQLITE_BUSY" }));
 			} finally {
 				chmodSync(lock, 0o755);
 			}
@@ -401,7 +417,7 @@ describe.skipIf(windows)("an owner lock that can't be judged counts as in use", 
 			if (String(target).endsWith("owner.json")) throw Object.assign(new Error("input/output error"), { code: "EIO" });
 			return actual.readFileSync(target, ...rest);
 		});
-		expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ errcode: BUSY }));
+		expect(() => create().prepareSync(path)).toThrow(expect.objectContaining({ number: BUSY, code: "SQLITE_BUSY" }));
 		vi.mocked(readFile).mockImplementation(actual.readFileSync);
 		expect(existsSync(join(`${path}.lock`, "owner.json"))).toBe(true);
 	});
