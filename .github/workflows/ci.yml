@@ -262,7 +262,7 @@ jobs:
             extra_build_os: '["macos-latest", "macos-15-intel"]'
             # Trial (#114): the full Node tests on Windows. build-wasm.mjs doesn't support Windows, so the module is linked once on
             # Linux and handed over; the build inside `npm test` finds it in .cache/build.
-            prebuild_command: "npm run build:wasm"
+            prebuild_command: "node -e \"process.exit(1)\""
             prebuild_paths: |
                 .cache/build
             extra_test_os: '["windows-latest"]'
