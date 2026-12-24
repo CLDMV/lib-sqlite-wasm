@@ -35,8 +35,9 @@
  *
  * Where the owner lock lives is the `lock` option `sqlite.open()` passes to `prepare()` (DESIGN.md, "Lock option"):
  *   - "beside" (default): `<db>.lock/`, falling back to "temp" when that folder can't be created (a read-only
- *     database in a folder this process can't write to). A lock folder that is there in a folder this process can
- *     write, but that it can't read or take over, is busy, not a reason for "temp";
+ *     database in a folder this process can't write to) and no lock is in the way. A lock that is there is read first:
+ *     in use (also on another machine) or unreadable is busy; so is a leftover that can't be taken over in a folder
+ *     this process can write. A leftover in a folder it can't write doesn't stand in the way of "temp";
  *   - "temp": `<os.tmpdir()>/cldmv-sqlite-locks-<uid>/<sha256 of the real path>/`, private to the user: the root is
  *     created with mode 0700 and refused when it is a symlink, isn't a directory, belongs to another user, or is group-
  *     or world-writable. Every process of one user finds the same root. Where there are no uids (Windows) it is
@@ -502,14 +503,21 @@ function place(directory: string, root: string, record: owner, modes: modes): bo
 	const temp = unique(root, "tmp");
 	mkdirSync(temp, { mode: modes.directory });
 	writeFileSync(join(temp, "owner.json"), JSON.stringify(record), { mode: modes.file });
-	try {
-		renameSync(temp, directory);
-		return true;
-	} catch (error) {
-		rmSync(temp, { recursive: true, force: true });
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOENT") return false;
-		throw error;
+	for (let again = directory === root; ; again = false) {
+		try {
+			renameSync(temp, directory);
+			return true;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			// Windows answers "access denied", not "exists", for a rename onto a folder (and so may a sticky folder).
+			const refused = code === "EPERM" || code === "EACCES";
+			const there = refused && existsSync(directory);
+			// Refused with nothing there: a lock released a moment ago. Beside the folder just made, so try once more.
+			if (refused && !there && again) continue;
+			rmSync(temp, { recursive: true, force: true });
+			if (there || code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOENT") return false;
+			throw error;
+		}
 	}
 }
 
@@ -529,8 +537,9 @@ function claim(directory: string, root: string, record: owner, modes: modes): at
 	const reap = join(directory, "reap");
 	const reaping = claim(reap, root, record, modes);
 	if (reaping !== "held") return reaping;
-	if (same(readOwner(directory), found)) remove(directory, root);
-	// Otherwise a new owner took the place between our read and the claim: leave it alone.
+	const now = read(directory);
+	if (!now.unreadable && same(now.owner, found)) remove(directory, root);
+	// Otherwise a new owner took the place between our read and the claim, or the record can't be read now: leave it alone.
 	else remove(reap, root);
 	return "retry";
 }
@@ -739,11 +748,10 @@ export function hashed(parent: string, path: string): string {
 	return join(parent, createHash("sha256").update(real(path)).digest("hex"));
 }
 
-/** Whether the lock folder `directory` exists although its own folder is one we can write: not a case for the temporary lock. */
-function stuck(directory: string): boolean {
-	if (!existsSync(directory)) return false;
+/** Whether files can be made in `folder`. */
+function writable(folder: string): boolean {
 	try {
-		accessSync(dirname(directory), constants.W_OK | constants.X_OK);
+		accessSync(folder, constants.W_OK | constants.X_OK);
 		return true;
 	} catch {
 		return false;
@@ -784,13 +792,15 @@ function unreadableBecause(directory: string): string | undefined {
  * The error for a database whose lock another live process kept for the whole timeout. With a `reason` (the lock can't be read
  * or can't be removed, and why) the message says how to clear it; a lock that is simply in use reads as it always has.
  */
-function busy(path: string, directory: string, reason?: string): error {
+function busy(path: string, directory: string, reason?: string, elsewhere = false): error {
 	// The holder as the lock folder names it now; none when it let go in the meantime.
 	const holder = readOwner(directory);
-	const advice =
-		reason === undefined
-			? ""
-			: `. The lock can't be read or removed (${reason}). Check that nobody has the database open, then open it once as the lock's owner, or remove the lock folder.`;
+	let advice = "";
+	if (reason !== undefined) {
+		advice = `. The lock can't be read or removed (${reason}). Check that nobody has the database open, then open it once as the lock's owner, or remove the lock folder.`;
+	} else if (elsewhere) {
+		advice = `. The lock was taken on another machine; if this is a copy that nobody there has open, open it with lock: "temp".`;
+	}
 	return new error(`database "${path}" is locked by another process (lock folder ${directory})${advice}`, SQLITE_BUSY, undefined, {
 		folder: directory,
 		...(holder === undefined ? {} : { owner: { pid: holder.pid, hostname: holder.hostname, started: holder.started } })
@@ -915,8 +925,14 @@ export class driver implements VfsDriver {
 					if (lock === undefined) throw busy(name, directory, unreadableBecause(directory));
 				} catch (thrown) {
 					if (!UNWRITABLE.has((thrown as NodeJS.ErrnoException).code as string)) throw thrown;
-					// A lock that is there in a folder we can write, but that we can't take over, still guards the database.
-					if (stuck(directory)) throw busy(name, directory, (thrown as NodeJS.ErrnoException).code);
+					// A folder that can't be written says nothing about a lock already in it: that is read first.
+					if (existsSync(directory)) {
+						const { owner: holder, unreadable } = read(directory);
+						if (unreadable) throw busy(name, directory, unreadableBecause(directory));
+						if (holder !== undefined && alive(holder)) throw busy(name, directory, undefined, holder.hostname !== host());
+						// A leftover: it guards the database only where it could have been cleared.
+						if (writable(dirname(directory))) throw busy(name, directory, (thrown as NodeJS.ErrnoException).code);
+					}
 					kind = "temp";
 					directory = undefined;
 				}
