@@ -19,6 +19,7 @@ import { open } from "../../src/index.mts";
 import { connect } from "../../src/worker/client.mts";
 import { listen } from "../../src/worker/host.mts";
 import { loadSqliteModule } from "../../src/core/loader.mts";
+import { fakedirectory } from "../fakes/opfs.mjs";
 
 const module = await loadSqliteModule();
 const ports = [];
@@ -53,6 +54,16 @@ describe.each(ways)("OPFS through %s", (_, start) => {
 		expect(failure).toMatchObject({ code: "SQLITE_CANTOPEN", number: 14 });
 		expect(failure.message).toContain(`OPFS is not available here: the browser refused it (${name}: ${text})`);
 		expect(failure.message).toContain('storage: "memory" works without it');
+	});
+
+	it("asks the browser again on the next open after a refusal", async () => {
+		const refusal = new DOMException("The operation is insecure.", "SecurityError");
+		const getDirectory = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(new fakedirectory());
+		vi.stubGlobal("navigator", { storage: { getDirectory } });
+		await expect(start("again.db")).rejects.toMatchObject({ code: "SQLITE_CANTOPEN" });
+		const db = await start("again.db");
+		expect(getDirectory).toHaveBeenCalledTimes(2);
+		await db.close();
 	});
 
 	it.each([
