@@ -250,7 +250,7 @@ describe("a plain file in the lock's place", () => {
 });
 
 describe("a symbolic link in the lock's place", () => {
-	it.each(["a folder", "a file", "nothing"])("to %s stops the open, the target untouched", (to, { skip }) => {
+	it.for(["a folder", "a file", "nothing"])("to %s stops the open, the target untouched", (to, { skip }) => {
 		const target = join(folder, "target");
 		if (to === "a folder") mkdirSync(target);
 		if (to === "a file") writeFileSync(target, "theirs");
