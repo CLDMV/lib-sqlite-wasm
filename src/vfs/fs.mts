@@ -500,10 +500,13 @@ function remove(directory: string, root: string, tries = 1): void {
 	}
 }
 
-/** What is at `path`; undefined when there is nothing, or it can't be looked at. Never throws. */
+/**
+ * What is at `path`, a link itself rather than what it points to; undefined when there is nothing, or it can't be looked
+ * at. Never throws.
+ */
 function inspect(path: string): { isDirectory(): boolean } | undefined {
 	try {
-		return statSync(path, { throwIfNoEntry: false });
+		return lstatSync(path, { throwIfNoEntry: false });
 	} catch {
 		return undefined;
 	}
@@ -525,6 +528,9 @@ function place(directory: string, root: string, record: owner, modes: modes): bo
 	}
 	writeFileSync(join(temp, "owner.json"), JSON.stringify(record), { mode: modes.file });
 	try {
+		// Windows lets a folder replace a plain file (or a link), which would delete another tool's without a word. One
+		// that appears between this check and the rename is still replaced there.
+		if (inspect(directory)?.isDirectory() === false) throw Object.assign(new Error("a file is in the way"), { code: "ENOENT" });
 		renameSync(temp, directory);
 		return true;
 	} catch (error) {
