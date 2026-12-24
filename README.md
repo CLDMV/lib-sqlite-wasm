@@ -19,7 +19,8 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ### Latest: v0.6.1 (December 2026)
 
-- **No hang on a link to a missing file** ([#112](https://github.com/CLDMV/lib-sqlite-wasm/issues/112)) — on Linux and macOS it fails with `SQLITE_CANTOPEN`. Dev tooling: `@cldmv/fix-headers` 2.9.0, `@cldmv/configs` 1.8.1 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105), [#107](https://github.com/CLDMV/lib-sqlite-wasm/pull/107)). The pre-commit hook also installs from a git worktree.
+- **No hang on a link to a missing file** ([#112](https://github.com/CLDMV/lib-sqlite-wasm/issues/112)) — on Linux and macOS it fails with `SQLITE_CANTOPEN`.
+- **Files beside a database and unreadable locks** ([#108](https://github.com/CLDMV/lib-sqlite-wasm/issues/108)) — the journal, WAL and super-journal follow the database's permissions, and a lock whose record can't be read counts as in use. Dev tooling: `@cldmv/fix-headers` 2.9.0, `@cldmv/configs` 1.8.1 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105), [#107](https://github.com/CLDMV/lib-sqlite-wasm/pull/107)). The pre-commit hook also installs from a git worktree.
 - [View full v0.6.1 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.1.md)
 
 ### Recent Releases
@@ -430,7 +431,7 @@ Use `sync: "full"` if every commit has to be synced.
 
 ## Locking
 
-One connection owns a database at a time. Several processes (or tabs) writing the same file at once is not supported; the lock keeps them out.
+One process owns a database at a time. Several processes (or tabs) writing the same file at once is not supported; the lock keeps them out. Several connections to one database in one thread work in the rollback journal modes; more than that is tracked in [#110](https://github.com/CLDMV/lib-sqlite-wasm/issues/110).
 
 ### Node
 
@@ -446,6 +447,12 @@ Node has no `fcntl` locks, so opening a database takes an owner lock that lives 
 `"beside"` falls back to `"temp"` when the lock folder cannot be created (a read-only database in a folder you cannot write), so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock, and `"temp"` and folder locks also take a lock named after the file's inode, so a database whose folder is renamed while it is open stays protected. Renaming a folder under an open database is covered in [DESIGN.md](docs/DESIGN.md#renaming-a-folder-under-an-open-database); on Linux the `"beside"` lock folder is removed where it moved to on close, elsewhere it is left and taken over as stale by the next open. `db.info.lock` reports what is in effect.
 
 The lock is a directory rather than a file for four reasons: it appears by renaming a prepared directory into place, which is atomic on every filesystem, including NFS where exclusive file creation (`O_CREAT | O_EXCL`) has known caveats; a directory is inert — nothing clobbers it the way a stray save or shell redirect clobbers a file; the holder's identity inside (`owner.json`: pid, hostname, started) makes a crashed holder recoverable instead of a permanent lockout and makes the lock readable by a human; and a nested `reap` directory serializes stale takeovers, so two takers cannot both remove the same lock. The lock costs about 0.12 ms per open+close cycle (`scripts/bench/open-close.mjs` measures it) — the price of the one-writer-per-file arbitration Node otherwise has no way to express.
+
+A lock that can't be judged counts as in use: if the owner record can't be read (no permission, an I/O error), the open fails with `SQLITE_BUSY` instead of taking the lock over, and a dead lock that is there but can't be removed in a folder you can write fails the same way instead of falling back to `"temp"`. In those two cases the message names the reason and says what to do: check that nobody has the database open, then open it once as the lock's owner, or remove the lock folder. A lock whose record is missing or isn't valid is a leftover and is taken over.
+
+The journal, WAL and super-journal beside a database are created with 0644 when the database is readable by its group and by everyone, otherwise 0600, less the umask as usual, and they are never opened through a symbolic link. One left by an earlier run is narrowed to that mode, never widened. Their owner and group are never changed.
+
+Not supported: a database that other users may write, in a folder they may not. The user who can't write the folder opens first on a temporary lock, and the next user can't see it.
 
 Native SQLite does not know about these locks. Opening the same file with native SQLite while this library has it open is not supported; opening it before or after is.
 
