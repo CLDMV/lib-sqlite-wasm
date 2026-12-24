@@ -207,7 +207,7 @@ jobs:
           github.event.pull_request.head.repo.fork == true ||
           github.event.pull_request.head.ref == 'next' ||
           github.event.pull_request.head.ref == 'hotfixes'
-        uses: CLDMV/.github/.github/workflows/workflow-ci.yml@v4
+        uses: CLDMV/.github/.github/workflows/workflow-ci.yml@feat/test-on-another-os
         with:
             package_name: "@cldmv/sqlite-wasm" # Required: replace with your NPM package name
             # Config/infra repos with no Node project (no package.json to build or
@@ -260,6 +260,12 @@ jobs:
             # per-platform wasi-sdk and binaryen downloads plus the host make and cc, so it needs a standing
             # macOS check (verified on macos-latest and macos-15-intel; see docs/DESIGN.md).
             extra_build_os: '["macos-latest", "macos-15-intel"]'
+            # Trial (#114): the full Node tests on Windows. build-wasm.mjs doesn't support Windows, so the module is linked once on
+            # Linux and handed over; the build inside `npm test` finds it in .cache/build.
+            prebuild_command: "npm run build:wasm"
+            prebuild_paths: |
+                .cache/build
+            extra_test_os: '["windows-latest"]'
             # Browser suite (Chromium via @vitest/browser) runs once on lts/* as its own job, after the
             # coverage_build_command build. test:browser installs chromium-headless-shell itself.
             browser_test_command: "npm run test:browser"
