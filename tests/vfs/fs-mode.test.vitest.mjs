@@ -569,6 +569,19 @@ describe.skipIf(!available)(
 			expect((await holder.exited).code).toBe(0);
 		});
 
+		it("is kept out by a live lock in a folder it can't write, not sent to a temporary lock", async () => {
+			const path = shared(true);
+			const holder = hold(path, "022", first);
+			await holder.ready;
+			const other = run(["read", path, "022", "300"], second);
+			expect({ status: other.status, error: JSON.parse(other.out).error }).toEqual({
+				status: 1,
+				error: expect.stringMatching(/locked by another process/)
+			});
+			holder.proc.stdin.write("close\n");
+			expect((await holder.exited).code).toBe(0);
+		});
+
 		it("is kept out by a dead lock it can't remove from a folder it can write, not sent to a temporary lock", async () => {
 			const path = shared(false);
 			const holder = hold(path, "022", first);
