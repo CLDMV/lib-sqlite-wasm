@@ -19,7 +19,7 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ### Latest: v0.6.1 (December 2026)
 
-- **Dev tooling only** — `@cldmv/fix-headers` 2.9.0, `@cldmv/configs` 1.8.1 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105), [#107](https://github.com/CLDMV/lib-sqlite-wasm/pull/107)). The pre-commit hook also installs from a git worktree. No runtime code changed.
+- **No hang on a link to a missing file** ([#112](https://github.com/CLDMV/lib-sqlite-wasm/issues/112)) — on Linux and macOS it fails with `SQLITE_CANTOPEN`. Dev tooling: `@cldmv/fix-headers` 2.9.0, `@cldmv/configs` 1.8.1 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105), [#107](https://github.com/CLDMV/lib-sqlite-wasm/pull/107)). The pre-commit hook also installs from a git worktree.
 - [View full v0.6.1 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.1.md)
 
 ### Recent Releases

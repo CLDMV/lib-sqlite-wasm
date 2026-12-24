@@ -248,11 +248,15 @@ function scratchFolder(): string {
 	return scratch;
 }
 
+/** How often `openFile()` tries again when others create and delete the file between its two opens. */
+const OPEN_TRIES = 100;
+
 /**
  * Opens `path` with the open flags `mode` (no O_CREAT/O_EXCL in it) and says whether this call created the file.
  * With `create`, the file is created when missing; with `exclusive` as well, an existing file is an error (EEXIST).
  * Creating is tried first with O_EXCL, so `created` comes from the open itself rather than from a separate check.
- * Undefined when the file (or its folder) doesn't exist and can't be created.
+ * Undefined when the file (or its folder) doesn't exist and can't be created: also for a symbolic link to a missing file,
+ * and after OPEN_TRIES tries at a file that keeps being created and deleted.
  */
 function openFile(
 	path: string,
@@ -261,7 +265,7 @@ function openFile(
 	exclusive: boolean,
 	permissions: number
 ): { fd: number; created: boolean } | undefined {
-	for (;;) {
+	for (let tries = 0; tries < OPEN_TRIES; tries++) {
 		if (create) {
 			try {
 				return { fd: openSync(path, mode | constants.O_CREAT | constants.O_EXCL, permissions), created: true };
@@ -277,9 +281,12 @@ function openFile(
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 			if (!create) return undefined;
+			// A link to a missing file is "there" to the create and "missing" to the open, every time.
+			if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return undefined;
 			// It existed a moment ago and was deleted before we opened it: try creating it again.
 		}
 	}
+	return undefined;
 }
 
 /**
