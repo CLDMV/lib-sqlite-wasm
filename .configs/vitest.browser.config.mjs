@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const browser = process.env.TEST_BROWSER ?? "chromium";
 
 export default defineConfig({
 	root,
@@ -40,11 +41,13 @@ export default defineConfig({
 	test: {
 		include: ["tests/browser/**/*.browser.vitest.mjs"],
 		testTimeout: 30000,
+		// WebKit offers OPFS only in a persistent context, and vitest ignores that option when files run in parallel.
+		fileParallelism: browser !== "webkit",
 		browser: {
 			enabled: true,
 			headless: true,
-			provider: playwright(),
-			instances: [{ browser: process.env.TEST_BROWSER ?? "chromium" }]
+			provider: playwright({ persistentContext: browser === "webkit" }),
+			instances: [{ browser }]
 		}
 	}
 });
