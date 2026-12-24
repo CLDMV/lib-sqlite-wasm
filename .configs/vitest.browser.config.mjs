@@ -13,9 +13,10 @@
  *
  */
 
-// Browser tests (npm run test:browser): OPFS and the worker client in headless Chromium through Playwright. They are
-// named *.browser.vitest.mjs so the Node runner (tests/run-vitest.mjs, *.test.vitest.mjs) never picks them up, and they
-// need dist/sqlite3.wasm, so build first.
+// Browser tests (npm run test:browser): OPFS and the worker client in a headless browser through Playwright, Chromium
+// unless TEST_BROWSER names firefox or webkit; `npx playwright install` fetches the browsers. They are named
+// *.browser.vitest.mjs so the Node runner (tests/run-vitest.mjs, *.test.vitest.mjs) never picks them up, and they need
+// dist/sqlite3.wasm, so build first.
 import { defineConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
 import { fileURLToPath } from "node:url";
@@ -43,7 +44,7 @@ export default defineConfig({
 			enabled: true,
 			headless: true,
 			provider: playwright(),
-			instances: [{ browser: "chromium" }]
+			instances: [{ browser: process.env.TEST_BROWSER ?? "chromium" }]
 		}
 	}
 });
