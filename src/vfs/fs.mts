@@ -34,8 +34,10 @@
  * can't both remove it, and a taker that sees a fresh owner backs off.
  *
  * Where the owner lock lives is the `lock` option `sqlite.open()` passes to `prepare()` (DESIGN.md, "Lock option"):
- *   - "beside" (default): `<db>.lock/`, falling back to "temp" when that folder can't be created (a read-only
- *     database in a folder this process can't write to);
+ *   - "beside" (default): `<db>.lock/`, falling back to "temp" only when nothing can be created in the database's folder
+ *     (a read-only database in a folder this process can't write to) and no lock is in the way. A lock that is there is
+ *     read first: in use (also on another machine) or unreadable is busy, a leftover is passed by. Where the folder can
+ *     be written, a lock that can't be placed or cleared (a refused rename) is busy;
  *   - "temp": `<os.tmpdir()>/cldmv-sqlite-locks-<uid>/<sha256 of the real path>/`, private to the user: the root is
  *     created with mode 0700 and refused when it is a symlink, isn't a directory, belongs to another user, or is group-
  *     or world-writable. Every process of one user finds the same root. Where there are no uids (Windows) it is
@@ -45,6 +47,10 @@
  * The hash is of the file's resolved real path, so two paths to one file (a symlink, `..`) share one lock. A file
  * opened without `prepare()` (the driver used on its own) gets the "beside" lock at open, as before.
  *
+ * The journal, WAL and super-journal SQLite keeps beside a database are created with 0644 when the database is readable by its
+ * group and by everyone, otherwise 0600, less the umask; they are opened with O_NOFOLLOW, and owner and group are never changed.
+ * One of ours that was already there is only ever narrowed to that mode.
+ *
  * Temporary files SQLite asks for without a name (sorts, temp tables, statement journals) hold database data, so they go
  * in a folder private to this process: made on first use with `mkdtemp` (mode 0700) under `os.tmpdir()`, files inside it
  * created exclusively with mode 0600, and the folder removed when the process exits normally.
@@ -53,6 +59,7 @@ import {
 	closeSync,
 	constants,
 	existsSync,
+	fchmodSync,
 	fdatasyncSync,
 	readdirSync,
 	lstatSync,
@@ -186,6 +193,8 @@ interface handle {
 	identity?: held;
 	/** The file's device and inode: what the in-process SQLite lock levels are keyed by (a rename keeps them). */
 	key: string;
+	/** Whether it is a main database: the files created beside it follow its mode. */
+	main: boolean;
 	/** A newly created journal whose directory entry becomes durable with the file's first sync (once). */
 	dirSync: boolean;
 }
@@ -225,6 +234,18 @@ interface modes {
 const SHARED: modes = { directory: 0o777, file: 0o666 };
 /** Locks under the per-user "temp" root: nobody else needs to read them. */
 const PRIVATE: modes = { directory: 0o700, file: 0o600 };
+
+/** The suffix of a file SQLite keeps beside its database: the journal, the WAL, or a super-journal (`-mj` and nine hex digits). */
+const COMPANION = /-(?:journal|wal|mj[0-9A-F]{6}9[0-9A-F]{2})$/i;
+
+/**
+ * The mode a database's journal, WAL and super-journal get: 0644 when the database is readable by both its group and everyone
+ * else, otherwise 0600. A group that may read the database but not everyone can't tell, from the bits, which other group the
+ * file will belong to (the creator's), so it gets nothing.
+ */
+function companionMode(database: number): number {
+	return (database & 0o044) === 0o044 ? 0o644 : 0o600;
+}
 
 /** Registers, once per process, the exit handler that releases every owner lock and removes the temporary-file folder. */
 function onExit(): void {
@@ -336,10 +357,21 @@ function syncDirectory(directory: string): void {
 	}
 }
 
-/** Reads `<dir>/owner.json`; undefined when it is missing or not a valid owner record. */
-function readOwner(directory: string): owner | undefined {
+/**
+ * Reads `<dir>/owner.json`. `owner` is undefined when the record is missing or isn't a valid one: a leftover nobody can
+ * vouch for. `unreadable` says the read itself failed for another reason (no permission, an I/O error): the lock can't be
+ * judged, so it counts as in use.
+ */
+function read(directory: string): { owner: owner | undefined; unreadable: boolean } {
+	let text: string;
 	try {
-		const parsed = JSON.parse(readFileSync(join(directory, "owner.json"), "utf8")) as Partial<owner>;
+		text = readFileSync(join(directory, "owner.json"), "utf8");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return { owner: undefined, unreadable: code !== "ENOENT" };
+	}
+	try {
+		const parsed = JSON.parse(text) as Partial<owner>;
 		if (
 			Number.isSafeInteger(parsed.pid) &&
 			(parsed.pid as number) > 0 &&
@@ -350,12 +382,17 @@ function readOwner(directory: string): owner | undefined {
 			(parsed.since === undefined || Number.isFinite(parsed.since)) &&
 			(parsed.ticks === undefined || typeof parsed.ticks === "string")
 		) {
-			return parsed as owner;
+			return { owner: parsed as owner, unreadable: false };
 		}
 	} catch {
-		// Missing or unreadable: treated like a lock nobody can vouch for.
+		// Not JSON: treated like a lock nobody can vouch for.
 	}
-	return undefined;
+	return { owner: undefined, unreadable: false };
+}
+
+/** `<dir>/owner.json`'s record; undefined when it is missing, invalid or can't be read. */
+function readOwner(directory: string): owner | undefined {
+	return read(directory).owner;
 }
 
 /** Identifies this module instance; worker threads share the pid but each loads its own copy of this file. */
@@ -438,14 +475,20 @@ function same(a: owner | undefined, b: owner | undefined): boolean {
 }
 
 /** Removes a lock directory: renamed away first, so its path is free at once, then deleted. */
-function remove(directory: string, root: string): void {
+function remove(directory: string, root: string, tries = 1): void {
 	const grave = unique(root, "dead");
-	try {
-		renameSync(directory, grave);
-	} catch (error) {
-		// Someone else removed it already.
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw error;
+	for (let left = tries; ;) {
+		try {
+			renameSync(directory, grave);
+			break;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code as string;
+			// Someone else removed it already.
+			if (code === "ENOENT") return;
+			// Windows refuses while another process has the record open, which lasts a moment.
+			if (--left <= 0 || !REFUSED.has(code)) throw error;
+			sleep(POLL_MS);
+		}
 	}
 	// The grave holds one file (owner.json) and, while a stale lock was being taken over, a `reap` directory with
 	// one of its own; removing those directly spares the recursive removal's directory reads.
@@ -457,21 +500,46 @@ function remove(directory: string, root: string): void {
 	}
 }
 
+/** What is at `path`; undefined when there is nothing, or it can't be looked at. Never throws. */
+function inspect(path: string): { isDirectory(): boolean } | undefined {
+	try {
+		return statSync(path, { throwIfNoEntry: false });
+	} catch {
+		return undefined;
+	}
+}
+
 /**
- * Tries once to create the lock directory `directory` with `record` as its owner. False when something is already
- * there (or, one level down, when the parent lock has gone away in the meantime).
+ * Tries once to create the lock directory `directory` with `record` as its owner. True when it did; false when something
+ * is already there (or, one level down, when the parent lock has gone away in the meantime); the error code when the
+ * rename was refused with nothing there. Throws when something that isn't a folder is in the lock's place, and, marked
+ * `uncreatable`, when nothing can be made in the folder at all.
  */
-function place(directory: string, root: string, record: owner, modes: modes): boolean {
+function place(directory: string, root: string, record: owner, modes: modes): boolean | string {
 	// Temporary directories sit beside the top-level lock so the rename stays on one filesystem.
 	const temp = unique(root, "tmp");
-	mkdirSync(temp, { mode: modes.directory });
+	try {
+		mkdirSync(temp, { mode: modes.directory });
+	} catch (error) {
+		throw Object.assign(error as Error, { uncreatable: UNWRITABLE.has((error as NodeJS.ErrnoException).code as string) });
+	}
 	writeFileSync(join(temp, "owner.json"), JSON.stringify(record), { mode: modes.file });
 	try {
 		renameSync(temp, directory);
 		return true;
 	} catch (error) {
-		rmSync(temp, { recursive: true, force: true });
-		const code = (error as NodeJS.ErrnoException).code;
+		try {
+			rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+		} catch {
+			// Another program still has the record open; the stray folder holds no lock.
+		}
+		const code = (error as NodeJS.ErrnoException).code as string;
+		const there = inspect(directory);
+		if (there !== undefined && !there.isDirectory()) {
+			throw Object.assign(new Error(`ENOTDIR: the lock path is not a folder, '${directory}'`), { code: "ENOTDIR" });
+		}
+		// Windows answers "access denied", not "exists", for a rename onto a folder (and so may a sticky folder).
+		if (REFUSED.has(code)) return there === undefined ? code : false;
 		if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOENT") return false;
 		throw error;
 	}
@@ -480,10 +548,21 @@ function place(directory: string, root: string, record: owner, modes: modes): bo
 /** Result of one attempt at a lock: held by us, held by a live owner, or changed under us (try again at once). */
 type attempt = "held" | "busy" | "retry";
 
+/** The error code of the last refused rename of the attempt under way (attempts are synchronous). */
+let refusal: string | undefined;
+
 /** One attempt at the lock directory `directory` (`root` is the top-level lock it belongs to). */
 function claim(directory: string, root: string, record: owner, modes: modes): attempt {
-	if (place(directory, root, record, modes)) return "held";
-	const found = readOwner(directory);
+	const placed = place(directory, root, record, modes);
+	if (placed === true) return "held";
+	// Refused with nothing there (a scanner holding the record, a lock just being removed): look again later.
+	if (placed !== false) {
+		refusal = placed;
+		return "busy";
+	}
+	const { owner: found, unreadable } = read(directory);
+	// A record that can't be read says nothing about its owner: the lock counts as in use, never as a leftover.
+	if (unreadable) return "busy";
 	// Released between our attempt and the read.
 	if (found === undefined && !existsSync(directory)) return "retry";
 	if (found !== undefined && alive(found)) return "busy";
@@ -491,8 +570,17 @@ function claim(directory: string, root: string, record: owner, modes: modes): at
 	const reap = join(directory, "reap");
 	const reaping = claim(reap, root, record, modes);
 	if (reaping !== "held") return reaping;
-	if (same(readOwner(directory), found)) remove(directory, root);
-	// Otherwise a new owner took the place between our read and the claim: leave it alone.
+	const now = read(directory);
+	if (!now.unreadable && same(now.owner, found)) {
+		try {
+			remove(directory, root);
+		} catch (error) {
+			// Still there: withdraw our marker, so that attempts which follow don't nest one inside another.
+			remove(reap, root);
+			throw error;
+		}
+	}
+	// Otherwise a new owner took the place between our read and the claim, or the record can't be read now: leave it alone.
 	else remove(reap, root);
 	return "retry";
 }
@@ -602,6 +690,7 @@ function self(): owner {
 
 /** One attempt at `directory` until it is either ours or held by a live owner. */
 function settle(directory: string, record: owner, modes: modes = SHARED): "held" | "busy" {
+	refusal = undefined;
 	for (;;) {
 		const result = claim(directory, directory, record, modes);
 		if (result !== "retry") return result;
@@ -701,8 +790,18 @@ export function hashed(parent: string, path: string): string {
 	return join(parent, createHash("sha256").update(real(path)).digest("hex"));
 }
 
+/** `O_NOFOLLOW` where the platform has it (Windows doesn't): a journal, WAL or super-journal is never opened through a link. */
+/* v8 ignore next -- Windows has no O_NOFOLLOW; CI runs on Linux. */
+const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+
 /** Errors that mean "this folder can't be written here", for which "beside" falls back to "temp". */
 const UNWRITABLE = new Set(["EACCES", "EPERM", "EROFS"]);
+
+/** Errors of a rename that was refused for now; the lock then counts as busy. */
+const REFUSED = new Set(["EACCES", "EPERM", "EBUSY"]);
+
+/** How many times releasing a lock tries to remove it. */
+const RELEASE_TRIES = 5;
 
 /** Drops one reference to an owner lock; the directory goes when the last one does (or at once with `all`). */
 function release(entry: held, all = false): void {
@@ -712,15 +811,40 @@ function release(entry: held, all = false): void {
 	owners.delete(entry);
 	// Only remove the directory while it is still ours, wherever a rename has put it.
 	const directory = locate(entry);
-	if (directory !== undefined) remove(directory, directory);
+	if (directory !== undefined) remove(directory, directory, RELEASE_TRIES);
 	if (entry.fd !== undefined) closeSync(entry.fd);
 }
 
-/** The error for a database whose lock another live process kept for the whole timeout. */
-function busy(path: string, directory: string): error {
+/** Why the record in the lock folder `directory` can't be read (an error code such as EACCES or EIO); undefined when it can, or is missing. */
+function unreadableBecause(directory: string): string | undefined {
+	try {
+		readFileSync(join(directory, "owner.json"));
+	} catch (thrown) {
+		const code = (thrown as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT") return code;
+	}
+	return undefined;
+}
+
+/** Why the lock in `directory` can't be judged or cleared, for the message; undefined when it is simply in use. */
+function reasonFor(directory: string): string | undefined {
+	return unreadableBecause(directory) ?? (existsSync(directory) ? refusal : undefined);
+}
+
+/**
+ * The error for a database whose lock another live process kept for the whole timeout. With a `reason` (the lock can't be read
+ * or can't be removed, and why) the message says how to clear it; a lock that is simply in use reads as it always has.
+ */
+function busy(path: string, directory: string, reason?: string, elsewhere = false): error {
 	// The holder as the lock folder names it now; none when it let go in the meantime.
 	const holder = readOwner(directory);
-	return new error(`database "${path}" is locked by another process (lock folder ${directory})`, SQLITE_BUSY, undefined, {
+	let advice = "";
+	if (reason !== undefined) {
+		advice = `. The lock can't be read or removed (${reason}). Check that nobody has the database open, then open it once as the lock's owner, or remove the lock folder.`;
+	} else if (elsewhere) {
+		advice = `. The lock was taken on another machine; if this is a copy that nobody there has open, open it with lock: "temp".`;
+	}
+	return new error(`database "${path}" is locked by another process (lock folder ${directory})${advice}`, SQLITE_BUSY, undefined, {
 		folder: directory,
 		...(holder === undefined ? {} : { owner: { pid: holder.pid, hostname: holder.hostname, started: holder.started } })
 	});
@@ -841,9 +965,20 @@ export class driver implements VfsDriver {
 				try {
 					lock = enterNow(directory);
 					follow(lock, directory);
-					if (lock === undefined) throw busy(name, directory);
+					if (lock === undefined) throw busy(name, directory, reasonFor(directory));
 				} catch (thrown) {
-					if (!UNWRITABLE.has((thrown as NodeJS.ErrnoException).code as string)) throw thrown;
+					const { code, uncreatable } = thrown as NodeJS.ErrnoException & { uncreatable?: boolean };
+					if (!uncreatable) {
+						// A rename refused while a leftover was being cleared.
+						if (REFUSED.has(code as string)) throw busy(name, directory, code);
+						throw thrown;
+					}
+					// A folder that can't be written says nothing about a lock already in it: that is read first.
+					if (existsSync(directory)) {
+						const { owner: holder, unreadable } = read(directory);
+						if (unreadable) throw busy(name, directory, unreadableBecause(directory));
+						if (holder !== undefined && alive(holder)) throw busy(name, directory, undefined, holder.hostname !== host());
+					}
 					kind = "temp";
 					directory = undefined;
 				}
@@ -856,7 +991,7 @@ export class driver implements VfsDriver {
 					directory = hashed(parent, name);
 				}
 				lock = enterNow(directory, kind === "temp" ? PRIVATE : SHARED);
-				if (lock === undefined) throw busy(name, directory);
+				if (lock === undefined) throw busy(name, directory, reasonFor(directory));
 			}
 		}
 		// A "temp" or folder lock is named after the path, which a renamed folder changes; a second lock named after the file
@@ -867,11 +1002,13 @@ export class driver implements VfsDriver {
 			const parent = dirname(directory);
 			const modes = kind === "temp" ? PRIVATE : SHARED;
 			const folder = identityFolder(parent, file);
-			guard = enterNow(folder, modes);
-			if (guard === undefined) {
-				// A directory means the path-named lock was taken above.
+			try {
+				guard = enterNow(folder, modes);
+				if (guard === undefined) throw busy(name, folder, reasonFor(folder));
+			} catch (thrown) {
+				// A directory means the path-named lock was taken above: a failed preparation keeps nothing.
 				release(lock as held);
-				throw busy(name, folder);
+				throw thrown;
 			}
 			sweep(parent, modes);
 		}
@@ -912,16 +1049,32 @@ export class driver implements VfsDriver {
 		return preparations.get(name)?.kind ?? "beside";
 	}
 
+	/** The permission bits of the database a journal, WAL or super-journal at `name` belongs to; undefined when there is none to look at. */
+	#database(name: string): number | undefined {
+		const database = resolve(name).replace(COMPANION, "");
+		// An open database counts even when it has been moved or deleted since.
+		// Several handles on one database: only the bits they all have.
+		let shared: number | undefined;
+		for (const entry of this.#handles.values()) {
+			if (entry.main && entry.path === database) shared = (shared ?? 0o7777) & fstatSync(entry.fd).mode;
+		}
+		return shared ?? statSync(database, { throwIfNoEntry: false })?.mode;
+	}
+
 	open(name: string | null, fileId: number, flags: number): number {
 		const temporary = name === null;
-		const mode = flags & SQLITE_OPEN_READONLY ? constants.O_RDONLY : constants.O_RDWR;
+		// What SQLite keeps beside its database follows the database's mode (see companionMode) less the umask, and is never a link.
+		const companion = !temporary && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
+		const mode = (flags & SQLITE_OPEN_READONLY ? constants.O_RDONLY : constants.O_RDWR) | (companion ? NOFOLLOW : 0);
 		const create = temporary || (flags & SQLITE_OPEN_CREATE) !== 0;
 		const exclusive = temporary || (flags & SQLITE_OPEN_EXCLUSIVE && flags & SQLITE_OPEN_CREATE) !== 0;
 		// Temporary files hold database data: private to the user, in this process's private folder.
-		const permissions = temporary ? 0o600 : 0o644;
+		const owning = companion ? this.#database(name) : undefined;
+		const permissions = temporary ? 0o600 : owning === undefined ? 0o644 : companionMode(owning);
 		const base = `${fileId}-${randomBytes(6).toString("hex")}`;
 		let path = temporary ? join(scratchFolder(), base) : resolve(name);
 		let opened = openFile(path, mode, create, exclusive, permissions);
+		if (opened !== undefined && owning !== undefined) this.#narrow(opened, permissions);
 		if (opened === undefined && temporary) {
 			// The private folder was removed under us (a temp cleaner): make a new one.
 			scratch = undefined;
@@ -936,6 +1089,7 @@ export class driver implements VfsDriver {
 				fd,
 				path,
 				key: fileKey(fd, path),
+				main: (flags & SQLITE_OPEN_MAIN_DB) !== 0,
 				deleteOnClose: temporary || (flags & SQLITE_OPEN_DELETEONCLOSE) !== 0,
 				dirSync: false
 			};
@@ -946,7 +1100,13 @@ export class driver implements VfsDriver {
 				created && !entry.deleteOnClose && (flags & (SQLITE_OPEN_MAIN_JOURNAL | SQLITE_OPEN_SUPER_JOURNAL | SQLITE_OPEN_WAL)) !== 0;
 			// A prepared database already holds its lock (or, for "db", deliberately none).
 			if (flags & SQLITE_OPEN_MAIN_DB && !preparations.has(path)) {
-				const lock = acquire(`${path}.lock`, this.#wait);
+				let lock: held | undefined;
+				try {
+					lock = acquire(`${path}.lock`, this.#wait);
+				} catch (thrown) {
+					// A lock in a folder nothing can be made in (a plain ATTACH has no "temp" to go to) is busy, not an error.
+					if (!(thrown as { uncreatable?: boolean }).uncreatable || !existsSync(`${path}.lock`)) throw thrown;
+				}
 				if (lock === undefined) {
 					closeSync(fd);
 					return SQLITE_BUSY;
@@ -978,6 +1138,24 @@ export class driver implements VfsDriver {
 		table(entry.key).set(fileId, SQLITE_LOCK_NONE);
 		this.#handles.set(fileId, entry);
 		return SQLITE_OK;
+	}
+
+	/**
+	 * Narrows a journal, WAL or super-journal of ours that was already there to `permissions`: only ever removing bits,
+	 * never adding one. A new file got its mode from the open (less the umask). A refusal leaves the
+	 * file as it is.
+	 */
+	#narrow(opened: { fd: number; created: boolean }, permissions: number): void {
+		/* v8 ignore next 2 -- Windows has no permission bits to set (and a read-only flag instead); CI runs on Linux. */
+		if (process.platform === "win32" || opened.created) return;
+		try {
+			const stats = fstatSync(opened.fd);
+			const narrowed = stats.mode & permissions;
+			if (stats.uid !== process.geteuid?.() || narrowed === (stats.mode & 0o777)) return;
+			fchmodSync(opened.fd, narrowed);
+		} catch {
+			// The file system refuses (some network or FAT-like ones): the file keeps the mode it has.
+		}
 	}
 
 	delete(name: string, syncDir: boolean): number {
