@@ -19,7 +19,19 @@
  * no lock to respect does a folder that can't be written lead to the temporary lock.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +47,8 @@ vi.mock("node:fs", async (importOriginal) => {
 		renameSync: vi.fn(real.renameSync),
 		readFileSync: vi.fn(real.readFileSync),
 		rmSync: vi.fn(real.rmSync),
-		statSync: vi.fn(real.statSync)
+		statSync: vi.fn(real.statSync),
+		lstatSync: vi.fn(real.lstatSync)
 	};
 });
 const real = await vi.importActual("node:fs");
@@ -63,7 +76,8 @@ afterEach(() => {
 		[renameSync, real.renameSync],
 		[readFileSync, real.readFileSync],
 		[rmSync, real.rmSync],
-		[statSync, real.statSync]
+		[statSync, real.statSync],
+		[lstatSync, real.lstatSync]
 	]) {
 		vi.mocked(mocked).mockReset().mockImplementation(original);
 	}
@@ -157,9 +171,9 @@ describe("a rename refused although nothing is there", () => {
 
 	it("is busy when what is at the lock's path can't be looked at (a folder being deleted)", async () => {
 		refuse((from, to) => to === lock);
-		vi.mocked(statSync).mockImplementation((target, options) => {
+		vi.mocked(lstatSync).mockImplementation((target, options) => {
 			if (target === lock) throw refusal("EPERM");
-			return real.statSync(target, options);
+			return real.lstatSync(target, options);
 		});
 		expect(await opens()).toEqual(busy(PLAIN));
 	});
@@ -194,13 +208,30 @@ describe("a plain file in the lock's place", () => {
 			expect.objectContaining({ number: CANTOPEN, message: expect.stringMatching(/ENOTDIR/) })
 		);
 
+	/** Another tool's file in the lock's place, which has to stay as it is. */
+	const theirs = "another tool's";
+
 	it("stops the open with an error", () => {
-		writeFileSync(lock, "");
+		writeFileSync(lock, theirs);
 		stopped();
+		expect(real.readFileSync(lock, "utf8")).toBe(theirs);
 	});
 
-	it("stops it with Windows' answers too, without going round for ever", () => {
-		writeFileSync(lock, "");
+	it("is not replaced where renaming a folder onto a file replaces it, as on Windows", () => {
+		writeFileSync(lock, theirs);
+		vi.mocked(renameSync).mockImplementation((from, to) => {
+			if (to === lock && existsSync(to) && !real.statSync(to).isDirectory()) real.rmSync(to);
+			return real.renameSync(from, to);
+		});
+		stopped();
+		expect(real.readFileSync(lock, "utf8")).toBe(theirs);
+		expect(readdirSync(folder).filter((entry) => entry.endsWith(".tmp"))).toEqual([]);
+	});
+
+	// Windows refuses such a rename only for a file that is open or read-only, and replaces any other. The check before
+	// the rename stops both alike.
+	it("stops it where the rename would be refused too, without going round for ever", () => {
+		writeFileSync(lock, theirs);
 		const inside = (target) => String(target).startsWith(join(lock, "x").slice(0, -1));
 		let renames = 0;
 		vi.mocked(renameSync).mockImplementation((from, to) => {
@@ -214,6 +245,27 @@ describe("a plain file in the lock's place", () => {
 			return real.readFileSync(target, ...rest);
 		});
 		stopped();
+		expect(real.readFileSync(lock, "utf8")).toBe(theirs);
+	});
+});
+
+describe("a symbolic link in the lock's place", () => {
+	it.each(["a folder", "a file", "nothing"])("to %s stops the open, the target untouched", (to, { skip }) => {
+		const target = join(folder, "target");
+		if (to === "a folder") mkdirSync(target);
+		if (to === "a file") writeFileSync(target, "theirs");
+		try {
+			symlinkSync(target, lock, to === "a folder" ? "dir" : "file");
+		} catch {
+			skip("links can't be made here");
+		}
+		expect(() => create({ timeout: 0 }).prepareSync(path)).toThrow(
+			expect.objectContaining({ number: CANTOPEN, message: expect.stringMatching(/ENOTDIR/) })
+		);
+		expect(lstatSync(lock).isSymbolicLink()).toBe(true);
+		if (to === "a folder") expect(readdirSync(target)).toEqual([]);
+		if (to === "a file") expect(real.readFileSync(target, "utf8")).toBe("theirs");
+		if (to === "nothing") expect(existsSync(target)).toBe(false);
 	});
 });
 
