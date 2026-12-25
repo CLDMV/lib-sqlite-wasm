@@ -45,7 +45,7 @@ import {
 	SQLITE_OPEN_WAL
 } from "../../src/core/constants.mts";
 import sqlite from "../../src/index.mts";
-import { create } from "../../src/vfs/fs.mts";
+import { create, hashed, identityFolder, temporaryLocks } from "../../src/vfs/fs.mts";
 import { cleanup, open, plantLock, scratch } from "./fs-helpers.mjs";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -398,15 +398,24 @@ describe.skipIf(windows)("an owner lock that can't be judged counts as in use", 
 		"opens on a temporary lock past a dead lock in a folder we can't write (same as 0.6.0) (not as root: skipped when run as root)",
 		() => {
 			const path = database("600");
+			const { dev, ino } = statSync(path, { bigint: true });
+			// A temporary lock is two folders, one named after the path and one after the file. A new file can be given this
+			// file's number, so neither may outlive the row.
+			const locks = [hashed(temporaryLocks(), path), identityFolder(temporaryLocks(), `${dev}:${ino}`)];
 			leftover(path);
 			chmodSync(`${path}.lock`, 0o555);
 			chmodSync(folder, 0o555);
+			const driver = create();
 			try {
-				expect(create().prepareSync(path)).toBe(path);
+				expect(driver.prepareSync(path)).toBe(path);
+				expect(driver.held(path)).toBe("temp");
+				expect(locks.map((lock) => existsSync(lock))).toEqual([true, true]);
 			} finally {
+				driver.release(path);
 				chmodSync(folder, 0o755);
 				chmodSync(`${path}.lock`, 0o755);
 			}
+			expect(locks.map((lock) => existsSync(lock))).toEqual([false, false]);
 		}
 	);
 
