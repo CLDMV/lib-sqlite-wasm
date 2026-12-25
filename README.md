@@ -497,7 +497,7 @@ const db = await client.connect(new URL("./db-worker.mjs", import.meta.url), "ap
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wasm`      | Where `sqlite3.wasm` comes from: a URL, bytes, a `Response` or a compiled module. By default the package's own file next to the bundle. Bundlers that understand `new URL("./sqlite3.wasm", import.meta.url)` (Vite, webpack, Parcel) emit it as an asset; otherwise pass its URL. |
 | `setup(db)` | Runs after each open with the synchronous `database`. Register functions and collations here, since they run in the worker. A throw fails the open.                                                                                                                                |
-| `root`      | The OPFS directory databases live in; `navigator.storage.getDirectory()` by default.                                                                                                                                                                                               |
+| `root`      | The OPFS directory databases live in; `navigator.storage.getDirectory()` by default. One you pass that rejects fails the open with its own error.                                                                                                                                  |
 | `locks`     | The Web Locks manager; `navigator.locks` by default. `null` relies on the exclusive sync handles alone.                                                                                                                                                                            |
 | `wait`      | Milliseconds to wait for another tab to close the database, for opens that don't pass their own `wait`; defaults to `timeout`.                                                                                                                                                     |
 
@@ -726,7 +726,7 @@ All connections in a process share one module instance, which is what lets `ATTA
 
 - Node.js `>=18.0.0` at runtime (`engines`), which covers [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android. That is the floor for `import`: the CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`, so on Node 18 load the package with `import()`. Node 18 has no global `crypto`, so the Node entry takes its random bytes from `node:crypto`. WebAssembly has to be available: it is on Android's nodejs-mobile, but not on iOS, where the JIT-less V8 has none. `npm run test:node18` loads the built `dist/` on Node 18 (see Development).
 - Working on this repository needs Node.js `>=22.22.0` (`devEngines`).
-- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`.
+- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`. A browser may have OPFS and refuse it, as some do in private windows: opening then fails with `SQLITE_CANTOPEN` and a message that says the browser refused it, with the browser's error in it; `storage: "memory"` works without OPFS.
 
 ## Development
 
