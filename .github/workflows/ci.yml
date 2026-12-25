@@ -260,8 +260,10 @@ jobs:
             # per-platform wasi-sdk and binaryen downloads plus the host make and cc, so it needs a standing
             # macOS check (verified on macos-latest and macos-15-intel; see docs/DESIGN.md).
             extra_build_os: '["macos-latest", "macos-15-intel"]'
-            # Browser suite (Chromium via @vitest/browser) runs once on lts/* as its own job, after the
-            # coverage_build_command build. test:browser installs chromium-headless-shell itself.
+            # Browser suite (@vitest/browser), one job per browser on lts/*, after the coverage_build_command build. The
+            # shared workflow sets TEST_BROWSER to the job's browser; the vitest config reads it.
+            browser_test_browsers: '["chromium", "firefox", "webkit"]'
+            browser_install_command: "npx playwright install --with-deps $TEST_BROWSER"
             browser_test_command: "npm run test:browser"
             # Keep the downloaded toolchains and the linked wasm between runs. build-wasm.mjs keys its own
             # cache entries by content, so these globs only decide when a fresh cache is saved.

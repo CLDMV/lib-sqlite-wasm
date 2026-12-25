@@ -138,7 +138,7 @@
 		"test:node18": "node tests/node18/run.mjs",
 		"test:windows": "node tests/windows.mjs",
 		"test:dist": "npm run build && node tests/run-vitest.mjs --mode=dist",
-		"test:browser": "playwright install chromium-headless-shell && vitest run --config .configs/vitest.browser.config.mjs",
+		"test:browser": "vitest run --config .configs/vitest.browser.config.mjs",
 		"test:watch": "vitest --config .configs/vitest.config.mjs",
 		"precoverage": "npm run build",
 		"coverage": "node tests/run-vitest.mjs --coverage-quiet",
