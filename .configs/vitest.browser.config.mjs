@@ -13,15 +13,17 @@
  *
  */
 
-// Browser tests (npm run test:browser): OPFS and the worker client in headless Chromium through Playwright. They are
-// named *.browser.vitest.mjs so the Node runner (tests/run-vitest.mjs, *.test.vitest.mjs) never picks them up, and they
-// need dist/sqlite3.wasm, so build first.
+// Browser tests (npm run test:browser): OPFS and the worker client in a headless browser through Playwright, Chromium
+// unless TEST_BROWSER names firefox or webkit; `npx playwright install` fetches the browsers. They are named
+// *.browser.vitest.mjs so the Node runner (tests/run-vitest.mjs, *.test.vitest.mjs) never picks them up, and they need
+// dist/sqlite3.wasm, so build first.
 import { defineConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const browser = process.env.TEST_BROWSER ?? "chromium";
 
 export default defineConfig({
 	root,
@@ -39,11 +41,13 @@ export default defineConfig({
 	test: {
 		include: ["tests/browser/**/*.browser.vitest.mjs"],
 		testTimeout: 30000,
+		// WebKit offers OPFS only in a persistent context, and vitest ignores that option when files run in parallel.
+		fileParallelism: browser !== "webkit",
 		browser: {
 			enabled: true,
 			headless: true,
-			provider: playwright(),
-			instances: [{ browser: "chromium" }]
+			provider: playwright({ persistentContext: browser === "webkit" }),
+			instances: [{ browser }]
 		}
 	}
 });

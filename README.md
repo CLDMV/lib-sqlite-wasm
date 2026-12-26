@@ -17,17 +17,18 @@ The module is built from SQLite's own source archive with wasi-sdk, with no Emsc
 
 ## ✨ What's New
 
-### Latest: v0.6.0 (December 2026)
+### Latest: v0.6.1 (December 2026)
 
-- **`db.proxy.sync`** — the synchronous form of `db.proxy` on the synchronous database. It returns `{ rows }` directly, shaped exactly as `await db.proxy(...)` shapes them, and a failing statement throws from the call itself, so `BEGIN`, its statements and `COMMIT` can run as one synchronous block with a rollback in the `catch`. It is read-only, and a worker client has none.
-- [View full v0.6.0 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.0.md)
+- **No hang on a link to a missing file** ([#112](https://github.com/CLDMV/lib-sqlite-wasm/issues/112)) — on Linux and macOS it fails with `SQLITE_CANTOPEN`.
+- **Files beside a database, and the owner lock** ([#108](https://github.com/CLDMV/lib-sqlite-wasm/issues/108)) — the journal, WAL and super-journal follow the database's permissions; a lock that is there is read before anything else is decided, so a second user who can't write the folder no longer gets past it; a lock whose record can't be read counts as in use. Dev tooling: `@cldmv/fix-headers` 2.9.0, `@cldmv/configs` 1.8.1 and `@cldmv/vitest-runner` 2.2.4 ([#100](https://github.com/CLDMV/lib-sqlite-wasm/pull/100), [#102](https://github.com/CLDMV/lib-sqlite-wasm/pull/102), [#103](https://github.com/CLDMV/lib-sqlite-wasm/pull/103), [#104](https://github.com/CLDMV/lib-sqlite-wasm/pull/104), [#105](https://github.com/CLDMV/lib-sqlite-wasm/pull/105), [#107](https://github.com/CLDMV/lib-sqlite-wasm/pull/107)). The pre-commit hook also installs from a git worktree.
+- [View full v0.6.1 Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.1.md)
 
 ### Recent Releases
 
+- **v0.6.0** (December 2026) — `db.proxy.sync`, the synchronous form of `db.proxy` on the synchronous database ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.6.0.md))
 - **v0.5.0** (December 2026) — `sqlite.openSync()` and `sqlite.ready()`, drizzle-orm 1.0 support in the `./drizzle` entry, and owner lock fixes ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.5.0.md))
 - **v0.4.0** (December 2026) — `db.proxy` on the synchronous database for `drizzle(db.proxy)` from `drizzle-orm/sqlite-proxy`, `proxy` typed for Drizzle, and `backup()` waits for the copy's files to be released ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.4.0.md))
 - **v0.3.0** (December 2026) — file storage correct under failure (`VACUUM INTO`, attach and backup write real files, `SQLITE_FULL` on a full disk), much faster reads, opt-in `sqlite.kinds` ordering, `db.vacuum()`, the `wait` option and Node 18 support ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.3.0.md))
-- **v0.2.3** (November 2026) — CI cancels superseded runs on `next` and `hotfixes`; CI only, no runtime code changed ([Changelog](https://github.com/CLDMV/lib-sqlite-wasm/blob/master/docs/changelog/v0/v0.2.3.md))
 
 ## Contents
 
@@ -430,7 +431,7 @@ Use `sync: "full"` if every commit has to be synced.
 
 ## Locking
 
-One connection owns a database at a time. Several processes (or tabs) writing the same file at once is not supported; the lock keeps them out.
+One process owns a database at a time. Several processes (or tabs) writing the same file at once is not supported; the lock keeps them out. Several connections to one database in one thread work in the rollback journal modes; more than that is tracked in [#110](https://github.com/CLDMV/lib-sqlite-wasm/issues/110).
 
 ### Node
 
@@ -443,9 +444,19 @@ Node has no `fcntl` locks, so opening a database takes an owner lock that lives 
 | a folder path        | `<folder>/<sha256 of the real path>/`                                   | Yes, for every process that uses the same folder.                                                                                                                                                                                    |
 | `"db"`               | A row in a `_cldmv_lock` table inside the database (pid, host, started) | Detects, does not prevent. Opening refuses with `SQLITE_BUSY` if the row names a live process on this host, but two processes opening in the same instant can both get through. A read-only open only checks and never writes.       |
 
-`"beside"` falls back to `"temp"` when the lock folder cannot be created (a read-only database in a folder you cannot write), so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock, and `"temp"` and folder locks also take a lock named after the file's inode, so a database whose folder is renamed while it is open stays protected. Renaming a folder under an open database is covered in [DESIGN.md](docs/DESIGN.md#renaming-a-folder-under-an-open-database); on Linux the `"beside"` lock folder is removed where it moved to on close, elsewhere it is left and taken over as stale by the next open. `db.info.lock` reports what is in effect.
+`"beside"` falls back to `"temp"` only when nothing can be created in the database's folder (a read-only database in a folder you cannot write) and no lock is in the way, so read-only databases in read-only folders still open, protected. The folder kinds hash the file's real path, so two paths to one file (a symlink, `..`) share one lock, and `"temp"` and folder locks also take a lock named after the file's inode, so a database whose folder is renamed while it is open stays protected. Renaming a folder under an open database is covered in [DESIGN.md](docs/DESIGN.md#renaming-a-folder-under-an-open-database); on Linux the `"beside"` lock folder is removed where it moved to on close, elsewhere it is left and taken over as stale by the next open. `db.info.lock` reports what is in effect.
 
 The lock is a directory rather than a file for four reasons: it appears by renaming a prepared directory into place, which is atomic on every filesystem, including NFS where exclusive file creation (`O_CREAT | O_EXCL`) has known caveats; a directory is inert — nothing clobbers it the way a stray save or shell redirect clobbers a file; the holder's identity inside (`owner.json`: pid, hostname, started) makes a crashed holder recoverable instead of a permanent lockout and makes the lock readable by a human; and a nested `reap` directory serializes stale takeovers, so two takers cannot both remove the same lock. The lock costs about 0.12 ms per open+close cycle (`scripts/bench/open-close.mjs` measures it) — the price of the one-writer-per-file arbitration Node otherwise has no way to express.
+
+A lock that is there is read before anything else is decided: one in use, also one taken on another machine, fails the open with `SQLITE_BUSY` whether or not the folder can be written. A lock that can't be put in place or cleared because a rename is refused (on Windows, while another program has the file open) is busy too: the asynchronous open keeps trying for its timeout. So a read-only copy of a database that still carries another machine's lock is busy; if nobody there has the copy open, `lock: "temp"` gets past it, and the message says so. A leftover in a folder you can't write doesn't stand in the way of `"temp"`. A lock that can't be judged counts as in use: if the owner record can't be read (no permission, an I/O error), the open fails with `SQLITE_BUSY` instead of taking the lock over, and a dead lock that is there but can't be removed in a folder you can write fails the same way. Something other than a folder at the lock's path, a symbolic link included, fails the open with `SQLITE_CANTOPEN` and is left as it is. On Windows a file that another tool creates there in the instant between that check and the lock being put in place is still replaced. In those two cases the message names the reason and says what to do: check that nobody has the database open, then open it once as the lock's owner, or remove the lock folder. A lock whose record is missing or isn't valid is a leftover and is taken over.
+
+The journal, WAL and super-journal beside a database are created with 0644 when the database is readable by its group and by everyone, otherwise 0600, less the umask as usual, and they are never opened through a symbolic link. One left by an earlier run is narrowed to that mode, never widened. Their owner and group are never changed.
+
+Not supported: a database that other users may write, in a folder they may not (a rare shared-folder setup). The user who can't write the folder, opening first, takes a temporary lock, and the next user can't see it.
+
+Containers that share a database but have different host names count as different machines: a lock left by a container that crashed stays busy until it is removed by hand.
+
+On Windows, renaming onto a lock folder is refused as "access denied" rather than "exists"; the tests imitate that answer, and CI also runs the lock tests on a Windows runner.
 
 Native SQLite does not know about these locks. Opening the same file with native SQLite while this library has it open is not supported; opening it before or after is.
 
@@ -486,7 +497,7 @@ const db = await client.connect(new URL("./db-worker.mjs", import.meta.url), "ap
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wasm`      | Where `sqlite3.wasm` comes from: a URL, bytes, a `Response` or a compiled module. By default the package's own file next to the bundle. Bundlers that understand `new URL("./sqlite3.wasm", import.meta.url)` (Vite, webpack, Parcel) emit it as an asset; otherwise pass its URL. |
 | `setup(db)` | Runs after each open with the synchronous `database`. Register functions and collations here, since they run in the worker. A throw fails the open.                                                                                                                                |
-| `root`      | The OPFS directory databases live in; `navigator.storage.getDirectory()` by default.                                                                                                                                                                                               |
+| `root`      | The OPFS directory databases live in; `navigator.storage.getDirectory()` by default. One you pass that rejects fails the open with its own error.                                                                                                                                  |
 | `locks`     | The Web Locks manager; `navigator.locks` by default. `null` relies on the exclusive sync handles alone.                                                                                                                                                                            |
 | `wait`      | Milliseconds to wait for another tab to close the database, for opens that don't pass their own `wait`; defaults to `timeout`.                                                                                                                                                     |
 
@@ -715,7 +726,7 @@ All connections in a process share one module instance, which is what lets `ATTA
 
 - Node.js `>=18.0.0` at runtime (`engines`), which covers [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) on Android. That is the floor for `import`: the CommonJS entry relies on `require(esm)`, which needs `^20.19.0` or `>=22.13.0`, so on Node 18 load the package with `import()`. Node 18 has no global `crypto`, so the Node entry takes its random bytes from `node:crypto`. WebAssembly has to be available: it is on Android's nodejs-mobile, but not on iOS, where the JIT-less V8 has none. `npm run test:node18` loads the built `dist/` on Node 18 (see Development).
 - Working on this repository needs Node.js `>=22.22.0` (`devEngines`).
-- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`.
+- Browsers: a dedicated worker with OPFS sync access handles for persistent storage, and WebAssembly. Multi-tab sharing also needs Web Locks and `BroadcastChannel`. A browser may have OPFS and refuse it, as some do in private windows: opening then fails with `SQLITE_CANTOPEN` and a message that says the browser refused it, with the browser's error in it; `storage: "memory"` works without OPFS. CI runs the browser tests in Chromium, Firefox and WebKit (Playwright's build).
 
 ## Development
 
@@ -729,7 +740,7 @@ node --conditions=sqlite-wasm-dev app.mts
 
 (The wasm itself still has to be built once.)
 
-Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (Chromium), `npm run test:node18` (the built package on Node 18, fetched with `npx`), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
+Useful scripts: `npm run build`, `npm test` (Node tests, the CommonJS tests and the same tests against `dist/`), `npm run test:browser` (in Chromium, or in the browser `TEST_BROWSER` names, `firefox` or `webkit`; run `npx playwright install` once first), `npm run test:node18` (the built package on Node 18, fetched with `npx`), `npm run coverage`, `npm run lint`, `npm run format`, `npm run types:check`.
 
 ### Running the full-filesystem test
 
